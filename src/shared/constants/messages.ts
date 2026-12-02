@@ -51,6 +51,8 @@ export const MESSAGES = {
   ANNOTATION_DELETED: '标注已删除',
   ANNOTATION_EXPORTED: '标注已导出',
   ANNOTATION_MIN_POINTS: '多边形至少需要 3 个顶点',
+  ANNOTATION_EMPTY_EXPORT: '当前项目暂无标注，请先完成标注后再导出',
+  ANNOTATION_MIN_DRAG: '拖动距离过小，已忽略（视为点击）',
 
   /* —— 环境/引擎 —— */
   CV_LOADING: '正在加载 OpenCV 运行时…',
