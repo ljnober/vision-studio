@@ -27,15 +27,23 @@ export class OnnxRunner {
   readonly backend: OrtBackend;
   /** 模型输入名列表（创建 session 时快照）。 */
   readonly inputNames: readonly string[];
+  /** 模型输出名列表（创建 session 时快照；T08 执行器装配消费）。 */
+  readonly outputNames: readonly string[];
 
   private session: OrtSessionLike | null;
   private released: boolean;
+
+  /** 底层 ORT session 只读访问（EngineDeps.loadSession 装配消费；released 后为 null）。 */
+  get rawSession(): OrtSessionLike | null {
+    return this.released ? null : this.session;
+  }
 
   /** 私有构造：统一经 OnnxRunner.create 工厂创建。 */
   private constructor(session: OrtSessionLike, backend: OrtBackend) {
     this.session = session;
     this.backend = backend;
     this.inputNames = session.inputNames;
+    this.outputNames = session.outputNames;
     this.released = false;
   }
 

@@ -42,7 +42,7 @@ export declare function matToDataUrl(
   mat: CvMat,
   maxWidth?: number,
   quality?: number,
-): string;
+): Promise<string>;
 
 /** 深拷贝 Mat。 */
 export declare function cloneMat(cv: CvModule, src: CvMat): CvMat;
