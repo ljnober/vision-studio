@@ -6,11 +6,12 @@
   "description": "VisionStudio：浏览器端节点式视觉工具流与 AI 推理标注平台",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/copy-ort-wasm.mjs && tsc --noEmit && vite build",
+    "build": "node scripts/copy-vendor-assets.mjs && node scripts/copy-ort-wasm.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
     "copy-ort-wasm": "node scripts/copy-ort-wasm.mjs",
+    "copy-vendor-assets": "node scripts/copy-vendor-assets.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

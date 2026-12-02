@@ -1,0 +1,67 @@
+name: Deploy to GitHub Pages
+
+# 触发：push main 自动部署；workflow_dispatch 允许任意分支手动构建（部署仅限 main）
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Pages 现代四步流所需权限（OIDC，免 PAT）
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 同一时间只跑一次部署，新推送取消进行中的旧构建
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # npm run build = copy-vendor-assets（opencv.js 供给）+ copy-ort-wasm（ort 运行时）
+      #                + tsc --noEmit + vite build（base 默认 /vision-studio/，与仓库名一致）
+      - name: Build
+        run: npm run build
+
+      # 产物哨兵：vendor 运行时缺失会让页面运行时才报错，这里提前让 CI 变红
+      - name: Sanity check vendor runtime in dist
+        shell: bash
+        run: |
+          test -f dist/vendor/opencv.js || { echo "::error::dist/vendor/opencv.js 缺失"; exit 1; }
+          test -f dist/vendor/ort/ort-wasm-simd-threaded.jsep.wasm || { echo "::error::dist/vendor/ort wasm 缺失"; exit 1; }
+          count=$(find dist/vendor/ort -type f | wc -l)
+          echo "dist/vendor/ort 文件数：$count"
+          # ORT 1.19.x 产物为 26 个文件；升级 onnxruntime-web 时同步调整该断言
+          test "$count" -ge 26 || { echo "::error::dist/vendor/ort 文件数不足（$count < 26）"; exit 1; }
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
