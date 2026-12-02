@@ -1,0 +1,15 @@
+# 统一换行符：仓库内一律 LF（与 prettier endOfLine: lf 一致），避免 Windows 协作产生整文件 diff。
+* text=auto eol=lf
+
+# Windows 脚本保持 CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 二进制文件不做任何转换
+*.wasm binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.bmp binary
+*.webp binary
+*.onnx binary

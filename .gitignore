@@ -1,0 +1,33 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+dist-ssr/
+
+# 大体积第三方运行时（冻结决策 D8）：二进制不入 git，README 保留占位
+public/vendor/*
+!public/vendor/README.md
+
+# 日志
+logs/
+*.log
+npm-debug.log*
+
+# 编辑器/系统
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# 环境变量
+.env
+.env.*
+!.env.example
+
+# 覆盖率
+coverage/
+
+# TS 增量构建产物
+*.tsbuildinfo
