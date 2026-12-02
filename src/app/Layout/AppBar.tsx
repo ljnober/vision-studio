@@ -1,12 +1,13 @@
 /**
- * AppBar —— 顶部栏（T02 占位骨架）。
- * 左侧应用名 + OpenCV/推理后端状态徽标；右侧项目选择器占位（T09 替换为真实数据）。
+ * AppBar —— 顶部栏（T02 骨架，T12 接入 ProjectPicker）。
+ * 左侧应用名 + OpenCV/推理后端状态徽标；右侧 ProjectPicker（项目切换联动）。
  * 高度冻结 56px（与 Sidebar 常量一致）。
  */
 import { Chip, Stack, Toolbar, Typography } from '@mui/material';
 import MemoryOutlined from '@mui/icons-material/MemoryOutlined';
 import { useUiStore } from '@shared/stores/uiStore';
 import { MESSAGES } from '@shared/constants/messages';
+import ProjectPicker from '../../features/projects/ProjectPicker';
 
 /** 顶栏高度（px）。 */
 export const APP_BAR_HEIGHT = 56;
@@ -67,10 +68,8 @@ export default function AppBar(): JSX.Element {
       <Stack direction="row" spacing={1} sx={{ ml: 'auto', alignItems: 'center' }}>
         <Chip size="small" {...cv} />
         {ort !== null && <Chip size="small" {...ort} />}
-        {/* 项目选择器占位：T09 接 useProjectStore 真实数据 */}
-        <Typography variant="body2" color="text.secondary">
-          未选择项目
-        </Typography>
+        {/* 项目选择器（T12 接线：切换即三 store 联动） */}
+        <ProjectPicker />
       </Stack>
     </Toolbar>
   );
