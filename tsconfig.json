@@ -35,6 +35,7 @@
       "@shared/*": ["src/shared/*"],
       "@engine/*": ["src/engine/*"],
       "@domain/*": ["src/domain/*"],
+      "@persistence": ["src/persistence/index.ts"],
       "@persistence/*": ["src/persistence/*"]
     }
   },
