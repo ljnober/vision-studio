@@ -34,9 +34,13 @@ jobs:
         run: npm ci
 
       # npm run build = copy-vendor-assets（opencv.js 供给）+ copy-ort-wasm（ort 运行时）
-      #                + tsc --noEmit + vite build（base 默认 /vision-studio/，与仓库名一致）
+      #                + tsc --noEmit + vite build
+      # VITE_BASE=/：自定义域名 vision.nober.cn 走根路径（仓库根 CNAME 绑定）；
+      # 本地开发与 e2e 不设该变量，仍默认 /vision-studio/ 子路径。
       - name: Build
         run: npm run build
+        env:
+          VITE_BASE: /
 
       # 产物哨兵：vendor 运行时缺失会让页面运行时才报错，这里提前让 CI 变红
       - name: Sanity check vendor runtime in dist
