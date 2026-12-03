@@ -21,6 +21,9 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 
+# WorkBuddy 本地辅助产物（走查截图/临时脚本）
+.workbuddy/
+
 # 环境变量
 .env
 .env.*
