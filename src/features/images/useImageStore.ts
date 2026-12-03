@@ -3,12 +3,13 @@
  * 职责：当前项目的图像列表（createdAt 降序）、选中态、上传进度、objectURL 工厂。
  * 红线：组件禁止直接触碰 IndexedDB，本 store 是 @persistence 图像 API 的唯一消费层；
  * 错误一律经 uiStore.toast 消费 AppError.message，文案取 messages.ts 收敛常量。
- * 当前项目上下文取自 settingsStore.lastProjectId（projectStore 落地后由其 selectProject
- * 显式调 loadForProject/clear，本页挂载 effect 亦会兜底加载，二者幂等）。
+ * 当前项目归属取模块级 lastLoadedProjectId（v1.3：由 loadForProject 显式写入，
+ * 不再读偏好键）；uploadFiles/removeImage 均以它为归属依据。
  */
 import { create } from 'zustand';
 import {
   deleteImage,
+  ensureDefaultSource,
   getImageBlob,
   getThumbBlob,
   importImages,
@@ -16,11 +17,10 @@ import {
   refreshStats,
 } from '@persistence';
 import { toAppError } from '@shared/errors';
-import type { ImageId, ProjectId } from '@shared/types';
+import type { ImageId, ImageSourceId, ProjectId } from '@shared/types';
 import type { ImageStore } from '@shared/contracts/stores';
 import { MESSAGES, msgImportItemFailed, msgImportSummary } from '@shared/constants/messages';
 import { t } from '@shared/i18n';
-import { useSettingsStore } from '@shared/stores/settingsStore';
 import { useUiStore } from '@shared/stores/uiStore';
 
 /** 上传完成后进度条停留时长（ms），让用户看清汇总再消失。 */
@@ -89,10 +89,12 @@ export const useImageStore = create<ImageStore>()((set, get) => ({
     }
   },
 
-  uploadFiles: async (files) => {
+  uploadFiles: async (files, sourceId) => {
     const arr = Array.isArray(files) ? files : Array.from(files);
-    const projectId = useSettingsStore.getState().lastProjectId;
+    // 归属权威 = loadForProject 写入的模块级 token（v1.3：不再读 settingsStore 偏好）
+    const projectId = lastLoadedProjectId;
     const toast = useUiStore.getState().toast;
+    // 无项目守卫收口在本 store：UploadZone 等 UI 层不再各自读偏好判断
     if (projectId === null) {
       toast(MESSAGES.PROJECT_NOT_SELECTED, 'warning');
       return;
@@ -100,10 +102,24 @@ export const useImageStore = create<ImageStore>()((set, get) => ({
     if (arr.length === 0) {
       return;
     }
+    // 未显式指定源：落项目默认源（持久化层幂等兜底）；解析期间切项目则丢弃
+    let targetSourceId: ImageSourceId | undefined = sourceId ?? undefined;
+    if (targetSourceId === undefined) {
+      try {
+        const source = await ensureDefaultSource(projectId);
+        if (lastLoadedProjectId !== projectId) {
+          return;
+        }
+        targetSourceId = source.id;
+      } catch (error) {
+        toast(toAppError(error).message, 'error');
+        return;
+      }
+    }
     const seq = ++uploadSeq;
     set({ upload: { done: 0, total: arr.length, failed: 0 } });
     try {
-      const { ok, failed } = await importImages(projectId, arr, {
+      const { ok, failed } = await importImages(projectId, arr, targetSourceId, {
         onItemDone: (done, total) => {
           // 失败明细在导入结束后随结果一次性上报；进度阶段只推进 done/total
           set({ upload: { done, total, failed: get().upload?.failed ?? 0 } });
@@ -149,7 +165,8 @@ export const useImageStore = create<ImageStore>()((set, get) => ({
     if (!confirmed) {
       return;
     }
-    const projectId = useSettingsStore.getState().lastProjectId;
+    // 归属取图片记录自身（精确）；异常数据缺记录时回退最近载入的项目 token
+    const projectId = get().images.find((img) => img.id === id)?.projectId ?? lastLoadedProjectId;
     try {
       await deleteImage(id);
       set((s) => ({

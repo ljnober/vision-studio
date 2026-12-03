@@ -1,6 +1,6 @@
 /**
  * useProjectStore —— 项目 store（T12，签名以冻结契约 shared/contracts/stores.ts 的 ProjectStore 为准）。
- * 职责：项目列表、当前项目、CRUD、selectProject 联动（imageStore/annotateStore/pipelineStore）。
+ * 职责：项目列表、当前项目、CRUD、selectProject 联动（sourceStore/imageStore/pipelineStore/annotateStore）。
  * 红线：组件零 IndexedDB 直触（本 store 是 @persistence 项目 API 唯一消费层）；
  * 错误一律 uiStore.toast 消费 AppError；文案收敛 messages.ts。
  * init()：载列表 + 按 settingsStore.lastProjectId（T02 双写键）恢复上次项目。
@@ -19,6 +19,9 @@ import { newId } from '@shared/utils/id';
 import { useUiStore } from '@shared/stores/uiStore';
 import { useSettingsStore } from '@shared/stores/settingsStore';
 import { useImageStore } from '../images/useImageStore';
+// projectStore → sourceStore 单向依赖（v1.3）；sourceStore 对本项目仅在 deleteSource 内
+// 以动态 import 取 refreshStats，不构成静态初始化环。
+import { useSourceStore } from '../images/useSourceStore';
 import { useAnnotateStore } from '../annotate/useAnnotateStore';
 // pipeline store 不反向依赖 project store（v1.1 起其项目归属由 loadForProject 显式传入），
 // 故此处单向引用 projects → pipeline，无循环依赖。
@@ -32,7 +35,7 @@ let initSeq = 0;
 /**
  * useProjectStore —— 项目状态（全局单例 store）。
  * - init：App 挂载调用一次；载列表并恢复 settingsStore.lastProjectId 对应项目；
- * - selectProject：三 store 联动入口（image/annotate/pipeline）；
+ * - selectProject：四 store 联动入口（source/image/pipeline/annotate）；
  * - createProject：成功后自动 selectProject（新建即进入工作上下文）；
  * - deleteProject：二次确认由 UI 层负责，本 action 只做删除+联动清理+统计；
  * - refreshStats：图像/标注/模型增删后由相应 store 调用，重算 stats 并回写列表。
@@ -113,7 +116,8 @@ export const useProjectStore = create<ProjectStore>()((set, get) => ({
         };
       });
       if (wasCurrent) {
-        // 清理四个功能 store 的项目上下文
+        // 清理五个功能 store 的项目上下文（v1.3：含图像源）
+        useSourceStore.getState().clear();
         useImageStore.getState().clear();
         useAnnotateStore.getState().resetForProject(null);
         usePipelineStore.getState().clear();
@@ -182,7 +186,9 @@ export const useProjectStore = create<ProjectStore>()((set, get) => ({
     // 放在图像载入（await）之前同步执行：避免「画布已切换、图像仍在异步载入」的窗口期，
     // 该窗口内用户若触发运行，随后到达的 loadForProject 会把运行态清掉。
     usePipelineStore.getState().loadForProject(target.graph, id);
-    // 三 store 联动（契约 stores.ts ProjectStore.selectProject 注释约定）
+    // v1.3 联动顺序：pipeline（同步）→ source（await）→ image（await）→ annotate。
+    // 源先于图像载入：上传/UI 派生过滤拿到的当前源与图像列表属于同一项目。
+    await useSourceStore.getState().loadForProject(id);
     await useImageStore.getState().loadForProject(id);
     useAnnotateStore.getState().resetForProject(id);
     void newId; // 保持 id 工具引用（P1 项目内生成场景预留）

@@ -11,7 +11,13 @@ import {
   SUPPORTED_IMAGE_MIME_TYPES,
 } from '@shared/constants';
 import { errFileTooLarge, errImageNotFound, errUnsupportedFormat, toAppError } from '@shared/errors';
-import type { AppError, ImageAssetMeta, ImageId, ProjectId } from '@shared/types';
+import type {
+  AppError,
+  ImageAssetMeta,
+  ImageId,
+  ImageSourceId,
+  ProjectId,
+} from '@shared/types';
 import { newId, nowIso } from '@shared/utils/id';
 import { getDb, toPersistenceError } from './db';
 import type { ImageRecord } from './db';
@@ -69,6 +75,7 @@ function toImageMeta(record: ImageRecord): ImageAssetMeta {
   return {
     id: record.id,
     projectId: record.projectId,
+    sourceId: record.sourceId,
     fileName: record.fileName,
     width: record.width,
     height: record.height,
@@ -84,8 +91,10 @@ function toImageMeta(record: ImageRecord): ImageAssetMeta {
  * 单图入库：校验（格式/≤50MB）→解码测尺寸→生成缩略图→元数据+原图+缩略图单事务写入。
  * 任何一步失败抛 AppError（UNSUPPORTED_FORMAT / FILE_TOO_LARGE / QUOTA_EXCEEDED 等）。
  */
-export async function putImage(input: { projectId: ProjectId; file: File }): Promise<ImageAssetMeta> {
-  const { projectId, file } = input;
+export async function putImage(
+  input: { projectId: ProjectId; sourceId: ImageSourceId; file: File },
+): Promise<ImageAssetMeta> {
+  const { projectId, sourceId, file } = input;
   const mimeType = assertImageSupported(file);
   try {
     // 解码测尺寸与缩略图生成互不依赖，并行执行（各自独立解码位图）
@@ -93,6 +102,7 @@ export async function putImage(input: { projectId: ProjectId; file: File }): Pro
     const meta: ImageAssetMeta = {
       id: newId(),
       projectId,
+      sourceId,
       fileName: file.name,
       width: size.width,
       height: size.height,
@@ -124,6 +134,7 @@ export async function putImage(input: { projectId: ProjectId; file: File }): Pro
 export async function importImages(
   projectId: ProjectId,
   files: File[],
+  sourceId: ImageSourceId,
   hooks?: {
     onItemDone?: (done: number, total: number, current: string) => void;
     signal?: AbortSignal;
@@ -142,7 +153,7 @@ export async function importImages(
       return; // 已取消：剩余任务静默跳过
     }
     try {
-      ok.push(await putImage({ projectId, file }));
+      ok.push(await putImage({ projectId, sourceId, file }));
     } catch (error) {
       failed.push({ file, error: toAppError(error) });
     } finally {
@@ -243,6 +254,30 @@ export async function countImages(projectId: ProjectId): Promise<number> {
   try {
     const db = await getDb();
     return await db.countFromIndex('images', 'projectId', projectId);
+  } catch (error) {
+    throw toPersistenceError(error);
+  }
+}
+
+/**
+ * 某源下全部图像元数据（sourceId 索引查询，按 createdAt 降序）。
+ * v1.3 新增；sourceDb 通过 re-export 透出本实现，避免双实现漂移。
+ */
+export async function listImagesBySource(sourceId: ImageSourceId): Promise<ImageAssetMeta[]> {
+  try {
+    const db = await getDb();
+    const records = await db.getAllFromIndex('images', 'sourceId', sourceId);
+    return records.map(toImageMeta).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  } catch (error) {
+    throw toPersistenceError(error);
+  }
+}
+
+/** 某源下图像计数（sourceId 索引 count）。 */
+export async function countImagesBySource(sourceId: ImageSourceId): Promise<number> {
+  try {
+    const db = await getDb();
+    return await db.countFromIndex('images', 'sourceId', sourceId);
   } catch (error) {
     throw toPersistenceError(error);
   }

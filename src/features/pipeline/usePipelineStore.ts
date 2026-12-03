@@ -9,7 +9,7 @@
  * - 错误一律经 toAppError → uiStore.toast 收敛；跨组件复用文案取 messages.ts。
  *
  * v1.1 修订（QA R-02 / R-03 回归后）：
- * 1) 画布**显式持有归属项目** `projectId`：不再读 settingsStore.lastProjectId 作为落库目标。
+ * 1) 画布**显式持有归属项目** `projectId`：不再读偏好键 lastProjectId 作为落库目标。
  *    原因：lastProjectId 是「偏好」而非「归属」——切项目瞬间它已指向 B 而画布仍是 A 的内容，
  *    此时发生的画布编辑会把 A 的图写进 B。归属由 loadForProject(graph, projectId) 显式写入。
  * 2) 新增 `runningImageId`：本次运行的输入图像 id，作为 overlay 的坐标参考系。
@@ -167,7 +167,7 @@ function invalidateStates(
 /**
  * 落库当前画布结构（防抖由 saveGraph 内部负责，本层不再包一层）。
  *
- * 落库目标项目 = 画布自身持有的 `projectId`（v1.1 修订：不再读 settingsStore.lastProjectId）。
+ * 落库目标项目 = 画布自身持有的 `projectId`（v1.1 修订：不再读偏好键 lastProjectId）。
  * 无归属项目时静默跳过（画布引导态）；落库失败经 uiStore.toast 上报。
  */
 function persistGraph(
@@ -209,6 +209,12 @@ export const usePipelineStore = create<PipelineStore>()((set, get) => ({
   projectId: null,
   /** 本次运行的输入图像 id（v1.1）：overlay 坐标参考系。 */
   runningImageId: null,
+  /** 显式运行输入：图像源（v1.3；null = 未显式选源，回退 imageStore.selectedId）。 */
+  inputSourceId: null,
+  /** 显式运行输入：图像（v1.3；优先于 imageStore.selectedId）。 */
+  inputImageId: null,
+
+  setRunInput: (sourceId, imageId) => set({ inputSourceId: sourceId, inputImageId: imageId }),
 
   loadForProject: (graph, projectId) => {
     // 切项目：代次表整体重置（新项目的节点与旧项目无关）
@@ -221,9 +227,11 @@ export const usePipelineStore = create<PipelineStore>()((set, get) => ({
       selectedNodeId: null,
       states: {},
       running: false,
-      // 归属项目随之切换；旧项目的运行参考系失效
+      // 归属项目随之切换；旧项目的运行参考系与显式输入一并失效（v1.3）
       projectId,
       runningImageId: null,
+      inputSourceId: null,
+      inputImageId: null,
     });
   },
 
@@ -376,15 +384,16 @@ export const usePipelineStore = create<PipelineStore>()((set, get) => ({
       /**
        * 运行开始：兜底快照本次运行的输入图像 id（overlay 坐标参考系）。
        *
-       * 引擎执行时以 imageStore.selectedId 为输入图（Toolbar 的 requireImageId 口径），
+       * v1.3：快照口径与 Toolbar.requireImageId 对齐 —— 显式运行输入优先，
+       * 未显式选图时回退 imageStore.selectedId（UC-04/UC-07/full-workflow 生命线）。
        * 此处在运行起点把该 id 快照进 store：此后用户即使切换选中图像，
        * PreviewDialog 仍能取到「那次运行所用图」的原图尺寸，叠加框坐标不偏移。
        *
        * Toolbar 另有一处更权威的 `setRunningImageId(imageId)`（用引擎实际入参），
        * 紧随其后写入，取值一致；此处的快照仅作无 Toolbar 场景的兜底。
-       * 选中图为 null 时**不清空**既有参考系（避免把上一轮结果的参考系抹掉）。
+       * 两者皆为 null 时**不清空**既有参考系（避免把上一轮结果的参考系抹掉）。
        */
-      const imageId = useImageStore.getState().selectedId;
+      const imageId = get().inputImageId ?? useImageStore.getState().selectedId;
       if (imageId === null) {
         set({ running: true });
         return;
@@ -417,6 +426,9 @@ export const usePipelineStore = create<PipelineStore>()((set, get) => ({
       states: {},
       running: false,
       runningImageId: null,
+      // 显式运行输入随「清空画布」复位；projectId 归属保留（可继续落库）
+      inputSourceId: null,
+      inputImageId: null,
     });
   },
 }));

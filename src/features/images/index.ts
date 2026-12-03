@@ -9,5 +9,6 @@ export { default as UploadZone } from './UploadZone';
 export { default as ThumbGrid } from './ThumbGrid';
 export { default as Lightbox } from './Lightbox';
 export { useImageStore } from './useImageStore';
+export { useSourceStore } from './useSourceStore';
 export { pickImages, isFsAccessAvailable } from './fsAccess';
 export type { ImagePickResult, ImagePickVia } from './fsAccess';

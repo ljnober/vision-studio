@@ -22,9 +22,12 @@ import type { ReactNode } from 'react';
 import {
   Box,
   Button,
+  Chip,
   Divider,
   FormControlLabel,
   IconButton,
+  LinearProgress,
+  ListSubheader,
   MenuItem,
   Slider,
   Stack,
@@ -34,18 +37,27 @@ import {
   Typography,
 } from '@mui/material';
 import AddOutlined from '@mui/icons-material/AddOutlined';
+import CheckCircleOutlineOutlined from '@mui/icons-material/CheckCircleOutlineOutlined';
+import CloudDownloadOutlined from '@mui/icons-material/CloudDownloadOutlined';
 import DeleteOutlineOutlined from '@mui/icons-material/DeleteOutlineOutlined';
 import TuneOutlined from '@mui/icons-material/TuneOutlined';
 import UploadFileOutlined from '@mui/icons-material/UploadFileOutlined';
 import { useShallow } from 'zustand/react/shallow';
-import { listModels, saveModel } from '@persistence';
+import { listBuiltinModels, listModels, saveModel } from '@persistence';
 import { getTool } from '@domain/tools';
+import {
+  BUILTIN_MODELS,
+  findBuiltinModel,
+} from '@domain/models/builtinModels';
+import type { BuiltinModelSpec } from '@domain/models/builtinModels';
+import { ensureBuiltinModel } from '@domain/models/downloadBuiltinModel';
 import EmptyState from '@shared/components/EmptyState';
 import { MODEL_EXTENSION } from '@shared/constants';
 import { MESSAGES } from '@shared/constants/messages';
 import { toAppError } from '@shared/errors';
 import { useUiStore } from '@shared/stores/uiStore';
 import { toolText, useTranslation } from '@shared/i18n';
+import { formatBytes } from '@shared/utils/format';
 import type { ParamField } from '@shared/contracts/executor';
 import type { ModelMeta, NodeParams, ParamValue, PipelineNode } from '@shared/types';
 import { usePipelineStore } from './usePipelineStore';
@@ -257,10 +269,16 @@ export default function ParamPanel(): JSX.Element {
   const { t } = useTranslation();
 
   const [models, setModels] = useState<ModelMeta[]>([]);
+  /** 已下载的内置模型元数据（id → meta），用于下拉框「已下载」标注。 */
+  const [builtinMetas, setBuiltinMetas] = useState<Record<string, ModelMeta>>({});
+  /** 当前内置模型下载：{ id, fraction }；null 表示无下载进行中。 */
+  const [downloading, setDownloading] = useState<{ id: string; fraction: number } | null>(null);
   /** 模型上传中（禁用上传按钮，避免重复提交）。 */
   const [uploading, setUploading] = useState(false);
   /** 隐藏的文件选择 input ref（由「上传 .onnx 模型」按钮触发）。 */
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  /** 当前下载取消器（组件卸载/切换节点时 abort，避免旧回调写回）。 */
+  const downloadAbortRef = useRef<AbortController | null>(null);
 
   const node = useMemo(
     () => nodes.find((n) => n.id === selectedNodeId) ?? null,
@@ -279,7 +297,7 @@ export default function ParamPanel(): JSX.Element {
     }
   }, [node]);
 
-  // 模型列表：随当前项目切换重新拉取（@persistence 公开 API）
+  // 项目模型列表：随当前项目切换重新拉取（@persistence 公开 API）
   // 失败必须上报：静默降级为「无模型」会让用户误以为项目里没有模型，
   // 而非拉取失败，故经 toAppError 归一化后 toast。
   useEffect(() => {
@@ -306,6 +324,31 @@ export default function ParamPanel(): JSX.Element {
       cancelled = true;
     };
   }, [currentProjectId]);
+
+  // 内置模型下载状态：首次挂载与每次项目切换后刷新（全局缓存不随项目变化）。
+  useEffect(() => {
+    let cancelled = false;
+    void listBuiltinModels()
+      .then((list) => {
+        if (!cancelled) {
+          setBuiltinMetas(Object.fromEntries(list.map((m) => [m.id, m])));
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          useUiStore.getState().toast(toAppError(error).message, 'error');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentProjectId]);
+
+  // 卸载/切换节点：中断进行中的下载，避免旧回调写回新节点
+  useEffect(() => () => {
+    downloadAbortRef.current?.abort();
+    downloadAbortRef.current = null;
+  }, [selectedNodeId]);
 
   /* —— 未选中节点：引导空态 —— */
   if (node === null) {
@@ -334,6 +377,81 @@ export default function ParamPanel(): JSX.Element {
   const patchParam = (key: string, value: ParamValue): void => {
     const patch: NodeParams = { [key]: value };
     updateNodeParams(node.id, patch);
+  };
+
+  /**
+   * 选择内置模型：已缓存 → 直接绑定；未缓存 → 下载（流式进度/可取消）→ 入库 → 绑定。
+   * 绑定同时按目录自动设置输入尺寸与 classLabels，确保检测后处理按精确列数识别布局。
+   */
+  const handleSelectBuiltin = (spec: BuiltinModelSpec): void => {
+    if (downloadAbortRef.current !== null) {
+      return; // 已有下载进行中，忽略重复点击
+    }
+    const apply = (meta: ModelMeta): void => {
+      setBuiltinMetas((prev) => ({ ...prev, [meta.id]: meta }));
+      setDownloading(null);
+      setNodeModel(node.id, meta.id);
+      updateNodeParams(node.id, {
+        inputWidth: spec.inputWidth,
+        inputHeight: spec.inputHeight,
+        classLabels: [...spec.classLabels],
+      });
+      useUiStore.getState().toast(t('pipeline.builtinBound'), 'success');
+    };
+
+    const cached = builtinMetas[spec.id];
+    if (cached !== undefined) {
+      apply(cached);
+      return;
+    }
+
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
+    setDownloading({ id: spec.id, fraction: 0 });
+    void ensureBuiltinModel(spec, controller.signal, (fraction) => {
+      if (!controller.signal.aborted) {
+        setDownloading({ id: spec.id, fraction });
+      }
+    })
+      .then((result) => {
+        if (!controller.signal.aborted) {
+          apply(result.meta);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setDownloading(null);
+          const appError = toAppError(error);
+          useUiStore.getState().toast(
+            t('pipeline.builtinDownloadFailed', { name: spec.name, reason: appError.message }),
+            'error',
+          );
+        }
+      })
+      .finally(() => {
+        if (downloadAbortRef.current === controller) {
+          downloadAbortRef.current = null;
+        }
+      });
+  };
+
+  /** 下拉选择模型：区分内置 / 项目 / 未绑定三种来源。 */
+  const handleModelChange = (value: string): void => {
+    if (value === MODEL_NONE_VALUE) {
+      setNodeModel(node.id, null);
+      return;
+    }
+    const spec = findBuiltinModel(value);
+    if (spec !== undefined) {
+      handleSelectBuiltin(spec);
+      return;
+    }
+    if (models.some((m) => m.id === value)) {
+      setNodeModel(node.id, value);
+      return;
+    }
+    // 越界兜底（R-13）：失效 id 不绑定，提示后回到未绑定
+    useUiStore.getState().toast(t('pipeline.modelStale'), 'error');
   };
 
   /**
@@ -483,9 +601,13 @@ export default function ParamPanel(): JSX.Element {
         // 用哨兵值表达「未绑定」（MUI Select 对空串值兼容性不佳）。
         // modelId 指向已删除模型时不在 options 内，回落到哨兵值，避免越界空白项（R-13）。
         const bound =
-          node.modelId !== undefined && models.some((m) => m.id === node.modelId)
+          node.modelId !== undefined &&
+          (models.some((m) => m.id === node.modelId) || builtinMetas[node.modelId] !== undefined)
             ? node.modelId
             : MODEL_NONE_VALUE;
+        /** 当前工具块任务类型：内置模型按任务过滤，避免检测节点绑定分割模型。 */
+        const task = node.kind === 'onnxSegment' ? 'segment' : 'detect';
+        const visibleBuiltins = BUILTIN_MODELS.filter((spec) => spec.task === task);
         return (
           <FieldShell kind={node.kind} field={field}>
             <TextField
@@ -493,20 +615,77 @@ export default function ParamPanel(): JSX.Element {
               fullWidth
               select
               value={bound}
-              onChange={(e) => {
-                const next = e.target.value;
-                setNodeModel(node.id, next === MODEL_NONE_VALUE ? null : next);
-              }}
+              onChange={(e) => handleModelChange(e.target.value)}
+              inputProps={{ 'data-testid': 'model-select' }}
             >
               <MenuItem value={MODEL_NONE_VALUE}>
                 <em>{MESSAGES.GRAPH_MODEL_UNBOUND}</em>
               </MenuItem>
+              <ListSubheader sx={{ lineHeight: '32px', fontSize: 12 }}>
+                {t('pipeline.builtinSection')}
+              </ListSubheader>
+              {visibleBuiltins.map((spec) => {
+                const isDownloaded = builtinMetas[spec.id] !== undefined;
+                const isDownloading = downloading !== null && downloading.id === spec.id;
+                return (
+                  <MenuItem
+                    key={spec.id}
+                    value={spec.id}
+                    disabled={downloading !== null && !isDownloading}
+                    sx={{ display: 'block', py: 0.75 }}
+                  >
+                    <Stack direction="row" spacing={0.75} alignItems="center">
+                      <CloudDownloadOutlined fontSize="small" color={isDownloaded ? 'success' : 'action'} />
+                      <Box sx={{ flex: 1, minWidth: 0 }}>
+                        <Typography variant="body2" noWrap>
+                          {spec.name}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" display="block" noWrap>
+                          {spec.description} · {formatBytes(spec.sizeBytes)}
+                        </Typography>
+                        {isDownloading && (
+                          <LinearProgress
+                            variant="determinate"
+                            value={Math.round(downloading.fraction * 100)}
+                            sx={{ mt: 0.5 }}
+                          />
+                        )}
+                      </Box>
+                      <Chip
+                        size="small"
+                        icon={isDownloaded ? <CheckCircleOutlineOutlined /> : undefined}
+                        label={
+                          isDownloading
+                            ? t('pipeline.builtinDownloading', {
+                                percent: Math.round(downloading.fraction * 100),
+                              })
+                            : isDownloaded
+                              ? t('pipeline.builtinDownloaded')
+                              : t('pipeline.builtinNotDownloaded')
+                        }
+                        color={isDownloaded ? 'success' : isDownloading ? 'info' : 'default'}
+                        variant="outlined"
+                      />
+                    </Stack>
+                  </MenuItem>
+                );
+              })}
+              <ListSubheader sx={{ lineHeight: '32px', fontSize: 12 }}>
+                {t('pipeline.localSection')}
+              </ListSubheader>
               {models.map((m) => (
-                <MenuItem key={m.id} value={m.id}>
+                <MenuItem
+                  key={m.id}
+                  value={m.id}
+                  disabled={downloading !== null}
+                >
                   {m.fileName}
                 </MenuItem>
               ))}
             </TextField>
+            <Typography variant="caption" color="text.disabled" sx={{ display: 'block', mt: 0.25 }}>
+              {t('pipeline.builtinHint')}
+            </Typography>
             {models.length === 0 && (
               <Typography variant="caption" color="text.disabled" sx={{ display: 'block', mt: 0.25 }}>
                 {MESSAGES.GRAPH_NO_MODEL_AVAILABLE}
@@ -518,7 +697,7 @@ export default function ParamPanel(): JSX.Element {
                 size="small"
                 variant="outlined"
                 startIcon={<UploadFileOutlined />}
-                disabled={currentProjectId === null || uploading}
+                disabled={currentProjectId === null || uploading || downloading !== null}
                 onClick={() => fileInputRef.current?.click()}
               >
                 {uploading ? MESSAGES.GRAPH_MODEL_UPLOADING : MESSAGES.GRAPH_MODEL_UPLOAD}

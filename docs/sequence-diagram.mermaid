@@ -1,0 +1,109 @@
+%% VisionStudio 增量 v1.3 — 5 个关键流程时序图
+%% 来源：docs/ARCHITECTURE-source-increment.md §4
+
+%% ===== ① 新建项目 → 默认源创建 → 上传图片到源 =====
+sequenceDiagram
+    participant U as 用户
+    participant P as ProjectStore
+    participant PD as projectDb
+    participant S as SourceStore
+    participant I as ImageStore
+    participant ID as imageDb
+    U->>P: createProject("A线")
+    P->>PD: createProject(name)
+    PD->>PD: 事务[projects,imageSources]: put project + put default source
+    PD-->>P: Project
+    P->>P: selectProject(id)
+    P->>S: loadForProject(id) await
+    S->>S: listSources → 自动 selectSource(default)
+    P->>I: loadForProject(id) await
+    U->>I: uploadFiles(files, currentSourceId ?? undefined)
+    I->>ID: ensureDefaultSource(projectId) 若未指定源
+    I->>ID: importImages(projectId, files, sourceId)
+    ID-->>I: ok[] / failed[]
+    I->>ID: listImageAssets(projectId) 刷新（带 sourceId）
+    I-->>U: 网格显示当前源图片
+
+%% ===== ② 切项目 → 各 store 联动与竞态丢弃 =====
+sequenceDiagram
+    participant U as 用户
+    participant P as ProjectStore
+    participant PL as PipelineStore
+    participant S as SourceStore
+    participant I as ImageStore
+    U->>P: selectProject(B)
+    P->>P: currentId = B 同步写权威
+    P->>PL: loadForProject(graphB, B) 同步: projectId=B, 清显式输入
+    P->>S: loadForProject(B) await
+    Note over S: 模块级 token lastLoadedSourceProjectId=B<br/>旧项目迟到结果丢弃
+    P->>I: loadForProject(B) await
+    Note over I: lastLoadedProjectId=B<br/>同项目保留 selectedId，跨项目清空
+    U->>P: selectProject(A) 快速连续切换
+    P->>P: currentId = A
+    P->>I: loadForProject(A) await
+    I-->>P: A 列表就绪（B 的迟到结果被丢弃）
+    Note over P,I: 最终列表与选中态均属于最后选中的 A
+
+%% ===== ③ 画布显式选源 + 选图 → 运行 =====
+sequenceDiagram
+    participant U as 用户
+    participant RS as RunInputSelector
+    participant PL as PipelineStore
+    participant I as ImageStore
+    participant T as Toolbar
+    participant E as EngineClient
+    U->>RS: 选源 S2
+    RS->>PL: setRunInput(S2, null)
+    U->>RS: 选图 img7 (S2 下)
+    RS->>PL: setRunInput(S2, img7)
+    U->>T: 点击「运行整条流水线」
+    T->>T: requireImageId()
+    T->>PL: 读 inputImageId=img7 有效（在 images 内且 sourceId=S2）
+    T->>PL: setRunningImageId(img7) + setRunning(true)
+    T->>E: runPipeline(graph, img7, onNodeState)
+    Note over T: 未显式选择时回退 imageStore.selectedId<br/>仍无则 toast(pipeline.needImage)
+
+%% ===== ④ 删源级联 =====
+sequenceDiagram
+    participant U as 用户
+    participant S as SourceStore
+    participant UI as UiStore
+    participant SD as sourceDb
+    participant I as ImageStore
+    participant PL as PipelineStore
+    participant PJ as ProjectStore
+    U->>S: deleteSource(S2)
+    S->>UI: confirm(sources.deleteConfirm{name,count})
+    UI-->>S: true
+    S->>SD: deleteSourceCascade(S2)
+    SD->>SD: 事务[imageSources,images,thumbs,annotations]:<br/>游标删图+缩略图+标注 → 删源
+    SD-->>S: imageIds:[img7,...]
+    S->>PL: 若 inputSourceId===S2 → setRunInput(null,null)
+    S->>I: 若 selectedId ∈ imageIds → selectImage(null)
+    S->>S: 重载 sources / 重选默认源
+    S->>PJ: refreshStats(projectId)
+    Note over S,SD: isDefault=true 时拒绝删除 → INVALID_PARAMS
+
+%% ===== ⑤ v1 老库升级 =====
+sequenceDiagram
+    participant A as App(init)
+    participant G as getDb
+    participant IDB as IndexedDB v1
+    participant UPG as upgrade(v1→v2)
+    participant PJ as ProjectStore
+    participant S as SourceStore
+    A->>G: getDb()
+    G->>IDB: openDB(name, 2)
+    IDB->>UPG: upgrade(db, oldVersion=1, newVersion=2, tx)
+    UPG->>UPG: createObjectStore(imageSources) + index(projectId)
+    UPG->>UPG: images.createIndex(sourceId)
+    UPG->>UPG: 收集 projects ∪ images.projectId 去重
+    loop 每个 projectId
+        UPG->>UPG: 先查 isDefault 源：无则建「默认图像源」
+        UPG->>UPG: 游标回填该项目无 sourceId 的图片
+    end
+    IDB-->>G: 事务提交，v2 就绪
+    G-->>A: db
+    A->>PJ: init() → selectProject(lastId)
+    PJ->>S: loadForProject → 列出默认源
+    Note over G: 任一异常 → dbPromise=null + toPersistenceError<br/>配额错映射 QUOTA_EXCEEDED

@@ -4,7 +4,8 @@
  * 均经 fsAccess.pickImages 收敛；选择结果交 useImageStore.uploadFiles。
  * 兼作拖拽落区（dragover/drop 的 DataTransfer.items 交 store 统一消费）。
  * 无内部业务状态；上传进度条由父级（ImagesPage）渲染。
- * 「选择图像」为 e2e 冻结可访问名（zh 值不变）。
+ * v1.3：新增可选 sourceId prop，指定本批图片落入的图像源；省略时由 store 落默认源。
+ * 「选择图像」「导入整个文件夹」为 e2e 冻结可访问名（zh 值不变）。
  */
 import { useCallback, useState } from 'react';
 import type { DragEvent } from 'react';
@@ -13,38 +14,38 @@ import CloudUploadOutlined from '@mui/icons-material/CloudUploadOutlined';
 import DriveFolderUploadOutlined from '@mui/icons-material/DriveFolderUploadOutlined';
 import { isFsAccessAvailable, pickImages } from './fsAccess';
 import { useImageStore } from './useImageStore';
-import { MESSAGES } from '@shared/constants/messages';
 import { toAppError } from '@shared/errors';
 import { useUiStore } from '@shared/stores/uiStore';
-import { useSettingsStore } from '@shared/stores/settingsStore';
 import { useTranslation } from '@shared/i18n';
+import type { ImageSourceId } from '@shared/types';
 
 /** 是否提供「整文件夹导入」按钮（依赖 showDirectoryPicker）。 */
 const DIRECTORY_PICKER_AVAILABLE = isFsAccessAvailable();
 
+export interface UploadZoneProps {
+  /** 本批图片落目标源；省略时由 useImageStore.uploadFiles 落项目默认源。 */
+  sourceId?: ImageSourceId;
+}
+
 /**
  * UploadZone：点击选择/拖拽上传入口。
- * onFiles 选择统一走 pickImages → uploadFiles；未选项目时提示并终止。
+ * onFiles 选择统一走 pickImages → uploadFiles；项目守卫收口在 store 层。
  */
-export default function UploadZone(): JSX.Element {
+export default function UploadZone({ sourceId }: UploadZoneProps = {}): JSX.Element {
   const uploadFiles = useImageStore((s) => s.uploadFiles);
   const toast = useUiStore((s) => s.toast);
   const [dragOver, setDragOver] = useState(false);
   const { t } = useTranslation();
 
-  /** 统一入口：未选项目先拦截，再交 store 批量导入。 */
+  /** 统一入口：项目守卫由 store 承担；此处只过滤用户取消，并透传目标源。 */
   const handleFiles = useCallback(
     (files: File[]) => {
-      if (useSettingsStore.getState().lastProjectId === null) {
-        toast(MESSAGES.PROJECT_NOT_SELECTED, 'warning');
-        return;
-      }
       if (files.length === 0) {
         return; // 用户取消：静默
       }
-      void uploadFiles(files);
+      void uploadFiles(files, sourceId);
     },
-    [toast, uploadFiles],
+    [sourceId, uploadFiles],
   );
 
   const handlePickFiles = useCallback(async () => {

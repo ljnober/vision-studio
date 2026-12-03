@@ -41,7 +41,7 @@ const PARAM_SCHEMA: readonly ParamField[] = [
     label: '模型',
     type: 'model',
     default: null,
-    help: '选择本项目的 .onnx 检测模型，可在此上传本地模型文件',
+    help: '选择内置检测模型（点击自动下载）或本项目的 .onnx 模型，也可上传本地文件',
   },
   {
     key: 'inputWidth',

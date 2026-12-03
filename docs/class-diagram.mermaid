@@ -1,0 +1,178 @@
+classDiagram
+    %% ===== 领域类型（shared/types.ts，v1.3）=====
+    class Project {
+        +ProjectId id
+        +string name
+        +string createdAt
+        +string updatedAt
+        +PipelineGraph graph
+        +string[] labels
+        +ProjectStats stats
+    }
+    class ProjectStats {
+        +number imageCount
+        +number nodeCount
+        +number annotationCount
+        +number modelCount
+    }
+    class ImageSource {
+        +ImageSourceId id
+        +ProjectId projectId
+        +string name
+        +ImageSourceKind kind
+        +boolean isDefault
+        +string createdAt
+    }
+    class ImageAssetMeta {
+        +ImageId id
+        +ProjectId projectId
+        +ImageSourceId sourceId
+        +string fileName
+        +number width
+        +number height
+        +number sizeBytes
+        +string mimeType
+        +string createdAt
+        +number thumbWidth
+        +number thumbHeight
+    }
+    class ImageSourceKind {
+        <<enumeration>>
+        folder
+        gallery
+        camera
+    }
+    class PipelineGraph {
+        +PipelineNode[] nodes
+        +PipelineEdge[] edges
+        +viewport
+    }
+
+    %% ===== 数据库 schema（persistence/db.ts，v2）=====
+    class VisionStudioDB {
+        <<DBSchema>>
+        +projects
+        +imageSources
+        +images
+        +thumbs
+        +models
+        +annotations
+    }
+    class ImageRecord {
+        +Blob blob
+    }
+
+    %% ===== 持久化服务 =====
+    class sourceDb {
+        <<module>>
+        +createSource(projectId, name, kind, isDefault) ImageSource
+        +ensureDefaultSource(projectId) ImageSource
+        +listSources(projectId) ImageSource[]
+        +getSource(id) ImageSource
+        +renameSource(id, name) ImageSource
+        +deleteSourceCascade(id) imageIds
+        +listImagesBySource(sourceId) ImageAssetMeta[]
+        +countImagesBySource(sourceId) number
+    }
+    class imageDb {
+        <<module>>
+        +putImage(input) ImageAssetMeta
+        +importImages(projectId, files, sourceId, hooks) result
+        +listImageAssets(projectId) ImageAssetMeta[]
+    }
+    class projectDb {
+        <<module>>
+        +createProject(name) Project
+        +deleteProject(id) void
+    }
+
+    %% ===== 状态层 store =====
+    class ProjectStore {
+        +Project[] projects
+        +ProjectId currentId
+        +LoadState status
+        +init() Promise
+        +createProject(name) Promise
+        +selectProject(id) Promise
+        +deleteProject(id) Promise
+    }
+    class ImageSourceStore {
+        +ImageSource[] sources
+        +ImageSourceId currentSourceId
+        +LoadState status
+        +loadForProject(projectId) Promise
+        +createSource(name, kind) Promise
+        +renameSource(id, name) Promise
+        +deleteSource(id) Promise
+        +selectSource(id) void
+        +clear() void
+    }
+    class ImageStore {
+        +ImageAssetMeta[] images
+        +ImageId selectedId
+        +LoadState status
+        +loadForProject(projectId) Promise
+        +uploadFiles(files, sourceId) Promise
+        +removeImage(id) Promise
+        +selectImage(id) void
+    }
+    class PipelineStore {
+        +PipelineNode[] nodes
+        +PipelineEdge[] edges
+        +ProjectId projectId
+        +ImageId runningImageId
+        +ImageSourceId inputSourceId
+        +ImageId inputImageId
+        +loadForProject(graph, projectId) void
+        +setRunInput(sourceId, imageId) void
+        +setRunningImageId(id) void
+        +setRunning(v) void
+    }
+    class AnnotateStore {
+        +ImageId imageId
+        +resetForProject(id) void
+    }
+
+    %% ===== UI 组件 =====
+    class Toolbar {
+        +requireImageId() string
+        +handleRunPipeline() Promise
+    }
+    class RunInputSelector {
+        +onSourceChange(id) void
+        +onImageChange(id) void
+    }
+    class ImagesPage {
+        +render() JSX
+    }
+    class SourceList {
+        +render() JSX
+    }
+
+    %% ===== 关系 =====
+    Project "1" --> "*" ImageSource : 包含 (projectId)
+    ImageSource "1" --> "*" ImageAssetMeta : 包含 (sourceId)
+    ImageSource --> ImageSourceKind : kind
+    Project "1" --> "1" ProjectStats : stats
+    Project "1" --> "1" PipelineGraph : graph
+    ImageAssetMeta <|-- ImageRecord : extends
+    VisionStudioDB o-- ImageSource : imageSources store
+    VisionStudioDB o-- ImageRecord : images store
+    sourceDb ..> ImageSource : CRUD
+    sourceDb ..> imageDb : 级联删图
+    imageDb ..> ImageAssetMeta : 产出
+    projectDb ..> Project : CRUD
+    ProjectStore ..> ImageSourceStore : selectProject 联动
+    ProjectStore ..> ImageStore : selectProject 联动
+    ProjectStore ..> PipelineStore : loadForProject 联动
+    ProjectStore ..> AnnotateStore : resetForProject 联动
+    ImageSourceStore ..> sourceDb : 消费
+    ImageSourceStore ..> ImageStore : 删源清选中
+    ImageSourceStore ..> PipelineStore : 删源清输入
+    ImageStore ..> imageDb : 消费
+    ImageStore ..> sourceDb : ensureDefaultSource
+    Toolbar ..> PipelineStore : requireImageId / setRunInput
+    Toolbar ..> ImageStore : selectedId 回退
+    RunInputSelector ..> PipelineStore : setRunInput
+    ImagesPage *-- SourceList : 两栏布局
+    ImagesPage ..> ImageSourceStore : currentSourceId

@@ -9,8 +9,11 @@
  *
  * 状态回写：onNodeState 逐节点写 `store.setNodeState(nodeId, state)`；
  * 运行期间 `store.setRunning(true)`，结束（成功/失败/取消）一律置回 false。
- * graph 由 store 的 nodes/edges 组装；输入图像取 imageStore.selectedId，
- * 为空时提示 pipeline.needImage 并中止。
+ * graph 由 store 的 nodes/edges 组装；输入图像三级优先：
+ * pipelineStore.inputImageId（校验在 images 内且 sourceId 与 inputSourceId 匹配）
+ * > imageStore.selectedId（兼容 UC-04/UC-07/full-workflow 的隐式路径）
+ * > toast(pipeline.needImage) 并中止。
+ * 顶部左侧 RunInputSelector 显式选择运行输入；setRunningImageId 始终与引擎实参一致。
  *
  * 状态标签统一走 pipeline.state.*（与 NodeCard/PreviewDialog 共用同一组 key，消除重复）。
  * 浮层样式按 01 §6.2 要点 7：radius md(8)、高 40、图标按钮 32px、shadow-2。
@@ -31,6 +34,7 @@ import type { MessageKey } from '@shared/i18n';
 import type { NodeId, NodeRunState, NodeRunStatus, PipelineGraph } from '@shared/types';
 import { usePipelineStore, isStaleNodeResult, snapshotNodeGenerations } from './usePipelineStore';
 import { nodeTitle } from './nodeTitle';
+import RunInputSelector from './RunInputSelector';
 import { useImageStore } from '../images/useImageStore';
 
 /** 节点状态 → 字典 key 映射（三处组件共用，消除重复映射）。 */
@@ -66,6 +70,8 @@ export default function Toolbar(): JSX.Element {
   const clear = usePipelineStore((s) => s.clear);
   const selectedImageId = useImageStore((s) => s.selectedId);
   const images = useImageStore((s) => s.images);
+  const inputSourceId = usePipelineStore((s) => s.inputSourceId);
+  const inputImageId = usePipelineStore((s) => s.inputImageId);
   const toast = useUiStore((s) => s.toast);
   const confirm = useUiStore((s) => s.confirm);
   const { t } = useTranslation();
@@ -106,24 +112,25 @@ export default function Toolbar(): JSX.Element {
   );
 
   /**
-   * 取输入图像 id；无图时提示并返回 null。
+   * 取输入图像 id；三级优先：显式 inputImageId > imageStore.selectedId > 提示并中止。
    *
-   * R-07 跨项目取图防护：除 store 层的归属校验外，这里再做一道校验 ——
-   * 选中图必须存在于**当前项目**的图像列表中。
-   * 否则（例如 store 状态被竞态污染）会拿上一个项目的图像 id 去跑当前项目的流水线。
+   * R-07 跨项目取图防护：任何来源的图必须存在于**当前项目**的 images 中；
+   * 显式图还须与 inputSourceId 的 sourceId 匹配（防选源后残留旧图）。
+   * selectedId 回退是 UC-04 / UC-07 / full-workflow 的生命线，严禁移除。
    */
   const requireImageId = (): string | null => {
-    if (selectedImageId === null) {
-      toast(MESSAGES.PIPELINE_NEED_IMAGE, 'warning');
-      return null;
+    if (inputImageId !== null) {
+      const explicit = images.find((img) => img.id === inputImageId);
+      if (explicit !== undefined && (inputSourceId === null || explicit.sourceId === inputSourceId)) {
+        return inputImageId;
+      }
+      // 显式图失效（被删 / 跨源残留）：按契约回退到 selectedId
     }
-    const owned = images.find((img) => img.id === selectedImageId);
-    if (owned === undefined) {
-      // 选中图不属于当前项目（跨项目残留）：拒绝运行并提示重新选图
-      toast(MESSAGES.PIPELINE_NEED_IMAGE, 'warning');
-      return null;
+    if (selectedImageId !== null && images.some((img) => img.id === selectedImageId)) {
+      return selectedImageId;
     }
-    return selectedImageId;
+    toast(MESSAGES.PIPELINE_NEED_IMAGE, 'warning');
+    return null;
   };
 
   /** 运行整条流水线。 */
@@ -257,57 +264,66 @@ export default function Toolbar(): JSX.Element {
         bgcolor: 'background.paper',
       }}
     >
-      <Stack direction="row" spacing={1} alignItems="center">
-        <Button
-          variant="contained"
-          size="small"
-          startIcon={<PlayArrowOutlined />}
-          // R-09：空画布时保持可点，由 handleRunPipeline 给出 PIPELINE_EMPTY_CANVAS 提示。
-          // 若在此处 disabled，PRD 要求的「空画布运行给出明确提示」将永远不可达、文案成为死代码。
-          disabled={isRunning}
-          onClick={() => void handleRunPipeline()}
-        >
-          {t('pipeline.runAll')}
-        </Button>
-        <Tooltip
-          title={
-            selectedTitle === ''
-              ? MESSAGES.GRAPH_SELECT_NODE_HINT
-              : t('pipeline.runNodeTooltip', { title: selectedTitle })
-          }
-        >
-          <span>
-            <Button
-              variant="outlined"
-              size="small"
-              startIcon={<PlayCircleOutlined />}
-              disabled={isRunning || selectedNodeId === null}
-              onClick={() => void handleRunNode()}
-            >
-              {t('pipeline.runNode')}
-            </Button>
-          </span>
-        </Tooltip>
-        <Button
-          variant="outlined"
-          color="error"
-          size="small"
-          startIcon={<StopOutlined />}
-          disabled={!isRunning}
-          onClick={handleCancel}
-        >
-          {t('common.cancel')}
-        </Button>
-        <Button
-          variant="text"
-          color="inherit"
-          size="small"
-          startIcon={<DeleteSweepOutlined />}
-          disabled={isRunning || nodes.length === 0}
-          onClick={() => void handleClear()}
-        >
-          {t('pipeline.clearCanvas')}
-        </Button>
+      <Stack
+        direction="row"
+        spacing={1}
+        alignItems="center"
+        sx={{ flexWrap: 'wrap', rowGap: 0.5, minWidth: 0 }}
+      >
+        {/* 显式运行输入（源 ▾ / 图 ▾），位于工具栏最左侧 */}
+        <RunInputSelector />
+        <Stack direction="row" spacing={1} alignItems="center">
+          <Button
+            variant="contained"
+            size="small"
+            startIcon={<PlayArrowOutlined />}
+            // R-09：空画布时保持可点，由 handleRunPipeline 给出 PIPELINE_EMPTY_CANVAS 提示。
+            // 若在此处 disabled，PRD 要求的「空画布运行给出明确提示」将永远不可达、文案成为死代码。
+            disabled={isRunning}
+            onClick={() => void handleRunPipeline()}
+          >
+            {t('pipeline.runAll')}
+          </Button>
+          <Tooltip
+            title={
+              selectedTitle === ''
+                ? MESSAGES.GRAPH_SELECT_NODE_HINT
+                : t('pipeline.runNodeTooltip', { title: selectedTitle })
+            }
+          >
+            <span>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<PlayCircleOutlined />}
+                disabled={isRunning || selectedNodeId === null}
+                onClick={() => void handleRunNode()}
+              >
+                {t('pipeline.runNode')}
+              </Button>
+            </span>
+          </Tooltip>
+          <Button
+            variant="outlined"
+            color="error"
+            size="small"
+            startIcon={<StopOutlined />}
+            disabled={!isRunning}
+            onClick={handleCancel}
+          >
+            {t('common.cancel')}
+          </Button>
+          <Button
+            variant="text"
+            color="inherit"
+            size="small"
+            startIcon={<DeleteSweepOutlined />}
+            disabled={isRunning || nodes.length === 0}
+            onClick={() => void handleClear()}
+          >
+            {t('pipeline.clearCanvas')}
+          </Button>
+        </Stack>
       </Stack>
 
       <Box sx={{ flex: 1 }} />

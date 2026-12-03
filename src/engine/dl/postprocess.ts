@@ -122,13 +122,30 @@ function extractDetMatrix(
 
 /**
  * 解析列布局：numClasses、有无 obj 列、mask 系数起始列。
- * 识别策略（从宽到窄，均要求 conf 过滤前至少 5 列）：
- * 1. 尾部 ≥32 列 → mask coeffs（YOLOv8-seg det），系数前段按无 obj 解析；
- * 2. 剩余 5+K 列 → col4 视 max(cls) 关系判定 obj/cls 布局。
+ * 识别策略：
+ * 0. 若拿到 classLabels 数量 K，优先按精确列数匹配（4+K / 5+K / 4+K+32 / 5+K+32），
+ *    避免「84 列检测（4+80）」被尾部 32 列启发式误判为分割（4+48+32）；
+ * 1. 无可用 K 时退回启发式：尾部 ≥32 列 → mask coeffs（YOLOv8-seg det）；
+ * 2. 剩余 5+K 列按有无 obj 列区分 YOLOv5 / YOLOv8。
  */
 function resolveLayout(
   cols: number,
+  classCount?: number,
 ): { numClasses: number; hasObj: boolean; coeffStart: number } {
+  if (classCount !== undefined && classCount >= 1) {
+    if (cols === classCount + 4) {
+      return { numClasses: classCount, hasObj: false, coeffStart: -1 };
+    }
+    if (cols === classCount + 5) {
+      return { numClasses: classCount, hasObj: true, coeffStart: -1 };
+    }
+    if (cols === classCount + 4 + 32) {
+      return { numClasses: classCount, hasObj: false, coeffStart: classCount + 4 };
+    }
+    if (cols === classCount + 5 + 32) {
+      return { numClasses: classCount, hasObj: true, coeffStart: classCount + 5 };
+    }
+  }
   const tailCoeffs = cols - 32;
   if (tailCoeffs >= 5) {
     // YOLOv8-seg det：4 box + K cls + 32 coeffs，无 obj 列
@@ -153,7 +170,10 @@ function extractCandidates(
   meta: PostprocessMeta,
 ): RawBox[] {
   const { rows, cols, at } = extractDetMatrix(output);
-  const { numClasses, hasObj, coeffStart } = resolveLayout(cols);
+  const classCount = meta.classLabels !== undefined && meta.classLabels.length > 0
+    ? meta.classLabels.length
+    : undefined;
+  const { numClasses, hasObj, coeffStart } = resolveLayout(cols, classCount);
   const numCoeffs = coeffStart >= 0 ? cols - coeffStart : 0;
   const cands: RawBox[] = [];
 

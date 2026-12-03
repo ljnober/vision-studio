@@ -25,6 +25,12 @@
  * 类型自 @shared/i18n/types 引入（仅类型，编译期擦除，无运行时环）。
  * 其余接口成员一字未改。
  * ─────────────────────────────────────────────────────────────────────────
+ * ── 契约版本 v1.3（图像源实体增量，主理人批准）────────────────────────────
+ * 【新增】ImageSourceStore 接口；PipelineStore.inputSourceId / inputImageId / setRunInput
+ * 【修改】ImageStore.uploadFiles(files, sourceId?) 增加可选目标源参数
+ * 【不变】其余全部接口成员签名；仅 ProjectStore.selectProject /
+ *         PipelineStore.loadForProject / setRunning 增加行为注记（不改签名）。
+ * ─────────────────────────────────────────────────────────────────────────
  */
 import type {
   Annotation,
@@ -33,6 +39,9 @@ import type {
   EdgeId,
   ImageAssetMeta,
   ImageId,
+  ImageSource,
+  ImageSourceId,
+  ImageSourceKind,
   LoadState,
   ModelId,
   NodeId,
@@ -65,9 +74,27 @@ export interface ProjectStore {
   /**
    * 切换项目上下文：联动 imageStore.loadForProject /
    * pipelineStore.loadForProject(graph, id)（v1.1：传入归属项目 id）/ annotateStore.clear
+   * v1.3 行为注记（签名不变）：额外联动 useSourceStore.loadForProject(id)。
    */
   selectProject(id: ProjectId): Promise<void>;
   refreshStats(id: ProjectId): Promise<void>;
+}
+
+/* ---------- features/images/useSourceStore.ts ---------- */
+
+/** 图像源 store（v1.3 新增；当前项目的源列表与当前选中源）。 */
+export interface ImageSourceStore {
+  sources: ImageSource[];
+  currentSourceId: ImageSourceId | null;
+  status: LoadState;
+  /** 项目切换时由 selectProject 调用；载入源列表并自动选中默认源 */
+  loadForProject(projectId: ProjectId): Promise<void>;
+  createSource(name: string, kind: ImageSourceKind): Promise<ImageSource>;
+  renameSource(id: ImageSourceId, name: string): Promise<void>;
+  /** 二次确认 + 级联；命中当前选中源时清图片选中态与运行输入 */
+  deleteSource(id: ImageSourceId): Promise<void>;
+  selectSource(id: ImageSourceId | null): void;
+  clear(): void;
 }
 
 /* ---------- features/images/useImageStore.ts ---------- */
@@ -79,8 +106,8 @@ export interface ImageStore {
   status: LoadState;
   upload: { done: number; total: number; failed: number } | null;
   loadForProject(projectId: ProjectId): Promise<void>;
-  /** → imageDb.importImages，进度写 upload */
-  uploadFiles(files: File[] | FileList): Promise<void>;
+  /** → imageDb.importImages，进度写 upload；v1.3：第二参数指定目标源，省略时落项目默认源 */
+  uploadFiles(files: File[] | FileList, sourceId?: ImageSourceId): Promise<void>;
   /** → deleteImage（级联标注），后 refreshStats */
   removeImage(id: ImageId): Promise<void>;
   selectImage(id: ImageId | null): void;
@@ -112,9 +139,16 @@ export interface PipelineStore {
    * 不得改用当前选中图像的尺寸（切换选中图后参考系会漂移）。
    */
   runningImageId: ImageId | null;
+  /** 【v1.3 新增】显式运行输入：图像源 id（null = 未显式选源）。 */
+  inputSourceId: ImageSourceId | null;
+  /** 【v1.3 新增】显式运行输入：图像 id（null = 未显式选图）。 */
+  inputImageId: ImageId | null;
+  /** 【v1.3 新增】成对设置显式运行输入（仅选源时 imageId 传 null）。 */
+  setRunInput(sourceId: ImageSourceId | null, imageId: ImageId | null): void;
   /**
    * 载入项目图结构（selectProject 联动调用）；空项目给出初始引导态。
    * v1.1：第二参数为画布归属项目 id，载入时写入 store.projectId。
+   * v1.3 行为注记（签名不变）：载入时把 inputSourceId / inputImageId 复位为 null。
    */
   loadForProject(graph: PipelineGraph, projectId: ProjectId): void;
   /** 参数取 createDefaultParams；防抖 saveGraph */
@@ -132,6 +166,7 @@ export interface PipelineStore {
   /** 连带删除相邻边 */
   removeNode(id: NodeId): void;
   setNodeState(nodeId: NodeId, st: NodeRunState): void;
+  /** v1.3 行为注记（签名不变）：setRunning(true) 快照优先 inputImageId，未显式选时回退 imageStore.selectedId。 */
   setRunning(v: boolean): void;
   /** 显式设置本次运行的输入图像 id（v1.1 新增；setRunning(true) 已自动快照当前选中图） */
   setRunningImageId(id: ImageId | null): void;

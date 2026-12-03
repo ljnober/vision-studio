@@ -8,6 +8,8 @@ import type { ModelId, ModelMeta, ProjectId } from '@shared/types';
 import { newId, nowIso } from '@shared/utils/id';
 import { getDb, toPersistenceError } from './db';
 import type { ModelRecord } from './db';
+import { BUILTIN_PROJECT_ID } from '@domain/models/builtinModels';
+import type { BuiltinModelSpec } from '@domain/models/builtinModels';
 
 /**
  * 校验扩展名 .onnx（大小写不敏感）与 ≤ MAX_MODEL_SIZE_BYTES（500MB）后入库，
@@ -91,6 +93,53 @@ export async function getModelBytes(id: ModelId): Promise<Uint8Array> {
       throw errModelNotFound(id);
     }
     return new Uint8Array(record.bytes);
+  } catch (error) {
+    throw toPersistenceError(error);
+  }
+}
+
+/**
+ * 内置模型入库：固定 id=spec.id、projectId=哨兵（跨项目共享），
+ * 供引擎 getModelBytes(id) 无差别读取；同 id 重复下载覆盖写（幂等）。
+ * 体积上限复用 MAX_MODEL_SIZE_BYTES，超限抛 FILE_TOO_LARGE。
+ */
+export async function saveBuiltinModel(spec: BuiltinModelSpec, bytes: Uint8Array): Promise<ModelMeta> {
+  if (bytes.byteLength > MAX_MODEL_SIZE_BYTES) {
+    throw errFileTooLarge(`${spec.fileName}：${bytes.byteLength} 字节 > 上限 ${MAX_MODEL_SIZE_BYTES}`);
+  }
+  try {
+    const meta: ModelMeta = {
+      id: spec.id,
+      projectId: BUILTIN_PROJECT_ID,
+      fileName: spec.fileName,
+      sizeBytes: bytes.byteLength,
+      createdAt: nowIso(),
+    };
+    const db = await getDb();
+    const record: ModelRecord = { ...meta, bytes: bytes.buffer.slice(
+      bytes.byteOffset, bytes.byteOffset + bytes.byteLength,
+    ) as ArrayBuffer };
+    await db.put('models', record);
+    return meta;
+  } catch (error) {
+    throw toPersistenceError(error);
+  }
+}
+
+/** 已下载的内置模型元数据列表（按 createdAt 降序）。 */
+export async function listBuiltinModels(): Promise<ModelMeta[]> {
+  try {
+    const db = await getDb();
+    const records = await db.getAllFromIndex('models', 'projectId', BUILTIN_PROJECT_ID);
+    return records
+      .map((r) => ({
+        id: r.id,
+        projectId: r.projectId,
+        fileName: r.fileName,
+        sizeBytes: r.sizeBytes,
+        createdAt: r.createdAt,
+      }))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   } catch (error) {
     throw toPersistenceError(error);
   }

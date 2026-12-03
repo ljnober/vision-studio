@@ -1,6 +1,13 @@
 /**
  * VisionStudio 核心领域类型（★ 冻结契约，与 ARCHITECTURE.md 2.1 节逐字段一致）。
  * 禁止在本文件内增删改任何字段；如需修订必须经架构师回传后版本化。
+ *
+ * ── 契约版本 v1.3（图像源实体增量，主理人批准）────────────────────────────
+ * 【新增】ImageSourceId / ImageSourceKind / ImageSource
+ * 【修改】ImageAssetMeta 新增必填 sourceId: ImageSourceId
+ * 【不变】ErrorCode（17 枚举，源相关错误复用 INVALID_PARAMS / PROJECT_NOT_FOUND）
+ *         其余全部类型逐字段不变。
+ * ─────────────────────────────────────────────────────────────────────────
  */
 
 /** 通用 ID：nanoid(12) 生成的字符串。 */
@@ -142,12 +149,32 @@ export interface PipelineEdge {
 
 /* ---------- 图像源 ---------- */
 
+/** 图像源 ID（nanoid(12)，与通用 ID 同构）。 */
+export type ImageSourceId = ID;
+
+/** 图像源种类（P0 UI 只开放 folder/gallery；camera 仅预留枚举）。 */
+export type ImageSourceKind = 'folder' | 'gallery' | 'camera';
+
+/** 图像源（项目 1:N 源的实体；图片通过 sourceId 归属它）。 */
+export interface ImageSource {
+  id: ImageSourceId;
+  projectId: ProjectId;
+  name: string;
+  kind: ImageSourceKind;
+  /** 默认源标记：与 name 无关，可重命名、不可删除、上传兜底目标 */
+  isDefault: boolean;
+  /** ISO 8601 UTC */
+  createdAt: string;
+}
+
 /**
  * 图像元数据（可安全进 React 状态；Blob 另存，经专用 API 获取）。
  */
 export interface ImageAssetMeta {
   id: ImageId;
   projectId: ProjectId;
+  /** 【v1.3 新增·必填】迁移保证所有存量图片有值 */
+  sourceId: ImageSourceId;
   fileName: string;
   /** 原图像素尺寸（入库时解码测得） */
   width: number;

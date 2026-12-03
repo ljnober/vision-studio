@@ -174,6 +174,7 @@ export class PipelineEngine {
       current: {
         id: imageId,
         projectId: '',
+        sourceId: '',
         fileName: '',
         width: 0,
         height: 0,
@@ -282,6 +283,7 @@ export class PipelineEngine {
       current: {
         id: imageId,
         projectId: '',
+        sourceId: '',
         fileName: '',
         width: 0,
         height: 0,

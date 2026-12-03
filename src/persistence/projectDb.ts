@@ -5,7 +5,13 @@
  */
 import { DEFAULT_PROJECT_LABELS, GRAPH_SAVE_DEBOUNCE_MS } from '@shared/constants';
 import { errInvalidParams, errProjectNotFound } from '@shared/errors';
-import type { PipelineGraph, Project, ProjectId, ProjectStats } from '@shared/types';
+import type {
+  ImageSource,
+  PipelineGraph,
+  Project,
+  ProjectId,
+  ProjectStats,
+} from '@shared/types';
 import { newId, nowIso } from '@shared/utils/id';
 import { getDb, toPersistenceError } from './db';
 
@@ -28,9 +34,21 @@ export async function createProject(name: string): Promise<Project> {
     labels: [...DEFAULT_PROJECT_LABELS],
     stats: { imageCount: 0, nodeCount: 0, annotationCount: 0, modelCount: 0 },
   };
+  // v1.3：项目与默认图像源同一事务写入，避免"项目建成但无源"的中间态
+  const defaultSource: ImageSource = {
+    id: newId(),
+    projectId: project.id,
+    name: '默认图像源',
+    kind: 'gallery',
+    isDefault: true,
+    createdAt: now,
+  };
   try {
     const db = await getDb();
-    await db.put('projects', project);
+    const tx = db.transaction(['projects', 'imageSources'], 'readwrite');
+    tx.objectStore('projects').put(project);
+    tx.objectStore('imageSources').put(defaultSource);
+    await tx.done;
   } catch (error) {
     throw toPersistenceError(error);
   }
@@ -164,8 +182,12 @@ async function writeGraph(projectId: ProjectId, graph: PipelineGraph): Promise<v
 export async function deleteProject(id: ProjectId): Promise<void> {
   try {
     const db = await getDb();
-    const tx = db.transaction(['projects', 'images', 'thumbs', 'annotations', 'models'], 'readwrite');
+    const tx = db.transaction(
+      ['projects', 'imageSources', 'images', 'thumbs', 'annotations', 'models'],
+      'readwrite',
+    );
     const projects = tx.objectStore('projects');
+    const imageSources = tx.objectStore('imageSources');
     const images = tx.objectStore('images');
     const thumbs = tx.objectStore('thumbs');
     const annotations = tx.objectStore('annotations');
@@ -189,6 +211,12 @@ export async function deleteProject(id: ProjectId): Promise<void> {
     while (modelCursor !== null) {
       await modelCursor.delete();
       modelCursor = await modelCursor.continue();
+    }
+    // 该项目全部图像源（v1.3：随项目一并删除）
+    let sourceCursor = await imageSources.index('projectId').openCursor(id);
+    while (sourceCursor !== null) {
+      await sourceCursor.delete();
+      sourceCursor = await sourceCursor.continue();
     }
     // 项目本体（幂等：不存在时 delete 为空操作）
     await projects.delete(id);

@@ -37,10 +37,22 @@ export {
   putImage,
 } from './imageDb';
 export {
+  countImagesBySource,
+  createSource,
+  deleteSourceCascade,
+  ensureDefaultSource,
+  getSource,
+  listImagesBySource,
+  listSources,
+  renameSource,
+} from './sourceDb';
+export {
   deleteModel,
   getModelBytes,
   getModelMeta,
+  listBuiltinModels,
   listModels,
+  saveBuiltinModel,
   saveModel,
 } from './modelDb';
 export {

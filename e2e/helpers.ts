@@ -89,3 +89,257 @@ export async function switchProject(page: Page, name: string): Promise<void> {
   await page.getByRole('option', { name, exact: true }).click();
   await expect(picker).toContainText(name);
 }
+
+/* ────────────────────────────────────────────────────────────────────────────
+ * T-SRC-05 追加 helper（以下为新增；上方既有 helper 与冻结可访问名逐字未动）。
+ * ──────────────────────────────────────────────────────────────────────────── */
+
+/** 源列表行：侧栏导航同样是 MuiListItemButton，必须用源专属操作按钮区分。 */
+export function sourceRows(page: Page) {
+  return page.locator('.MuiListItemButton-root').filter({
+    has: page.getByRole('button', { name: '重命名图像源' }),
+  });
+}
+
+/** 通过「新建图像源」对话框创建命名源，并等待其出现在左侧列表。 */
+export async function createSource(
+  page: Page,
+  name: string,
+  kind: '文件夹' | '图集' = '文件夹',
+): Promise<void> {
+  await page.getByRole('button', { name: '新建图像源' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('图像源名称').fill(name);
+  if (kind === '图集') {
+    await dialog.getByRole('button', { name: '图集' }).click();
+  }
+  await dialog.getByRole('button', { name: '创建图像源' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(sourceRows(page).filter({ hasText: name })).toHaveCount(1);
+}
+
+/** 重命名指定源；操作按钮按行限定，避免与其余源的按钮歧义。 */
+export async function renameSource(page: Page, from: string, to: string): Promise<void> {
+  await sourceRows(page)
+    .filter({ hasText: from })
+    .getByRole('button', { name: '重命名图像源' })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('图像源名称').fill(to);
+  await dialog.getByRole('button', { name: '重命名图像源' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(sourceRows(page).filter({ hasText: to })).toHaveCount(1);
+}
+
+/** 点击左侧源行切换当前源（选中态由 MUI 的 Mui-selected 类表达）。 */
+export async function selectSource(page: Page, name: string): Promise<void> {
+  const row = sourceRows(page).filter({ hasText: name });
+  await expect(row).toHaveCount(1);
+  await row.click();
+  await expect(row).toHaveClass(/Mui-selected/);
+}
+
+/** 上传一张内存 32×32 PNG，但使用指定文件名（用于跨源/跨输入区分）。 */
+export async function uploadNamedImage(page: Page, fileName: string): Promise<void> {
+  await page.getByRole('button', { name: '选择图像' }).click();
+  await page.locator('input[type=file]').last().setInputFiles({
+    name: fileName,
+    mimeType: 'image/png',
+    buffer: TEST_IMAGE.buffer,
+  });
+  await expect(page.getByRole('img', { name: fileName })).toBeVisible();
+}
+
+/** IndexedDB 快照：供 E2E 侧断言迁移数据不丢、源归属正确、级联清理彻底。 */
+export interface E2eDbSnapshot {
+  version: number;
+  projects: Array<{ id: string; name: string }>;
+  sources: Array<{
+    id: string;
+    projectId: string;
+    name: string;
+    kind: string;
+    isDefault: boolean;
+    createdAt: string;
+  }>;
+  images: Array<{
+    id: string;
+    projectId: string;
+    sourceId?: string;
+    fileName: string;
+    createdAt: string;
+    width: number;
+    height: number;
+  }>;
+  counts: { thumbs: number; annotations: number; models: number };
+}
+
+/** 读取当前 vision-studio 库的只读快照（不修改任何业务数据）。 */
+export async function readDbSnapshot(page: Page): Promise<E2eDbSnapshot> {
+  return page.evaluate(
+    () =>
+      new Promise<E2eDbSnapshot>((resolve, reject) => {
+        const opening = indexedDB.open('vision-studio');
+        opening.onerror = () => reject(opening.error ?? new Error('IndexedDB 打开失败'));
+        opening.onsuccess = () => {
+          const db = opening.result;
+          const tx = db.transaction(
+            ['projects', 'imageSources', 'images', 'thumbs', 'annotations', 'models'],
+            'readonly',
+          );
+          const readAll = <T>(storeName: string): Promise<T[]> =>
+            new Promise<T[]>((ok, fail) => {
+              const req = tx.objectStore(storeName).getAll();
+              req.onsuccess = () => ok(req.result as T[]);
+              req.onerror = () => fail(req.error ?? new Error(`读取 ${storeName} 失败`));
+            });
+          void Promise.all([
+            readAll<{ id: string; name: string }>('projects'),
+            readAll<E2eDbSnapshot['sources'][number]>('imageSources'),
+            readAll<E2eDbSnapshot['images'][number]>('images'),
+            readAll<unknown>('thumbs'),
+            readAll<unknown>('annotations'),
+            readAll<unknown>('models'),
+          ])
+            .then(([projects, sources, images, thumbs, annotations, models]) => {
+              resolve({
+                version: db.version,
+                projects,
+                sources,
+                images,
+                counts: {
+                  thumbs: thumbs.length,
+                  annotations: annotations.length,
+                  models: models.length,
+                },
+              });
+            })
+            .catch(reject)
+            .finally(() => db.close());
+        };
+      }),
+  );
+}
+
+/** 主线程收到的 EngineRequest（只记录 type 与 imageId，不触碰传递内容）。 */
+export interface E2eEngineRequest {
+  type: string;
+  imageId?: string;
+  requestId?: string;
+}
+
+/**
+ * 被动监听 Worker.postMessage：仅在页面脚本之前包裹原型方法，原样转发参数，
+ * 不替换 Worker、不伪造引擎结果。用于断言「引擎实参 imageId = 显式选择的图」。
+ */
+export async function recordEngineRequests(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    interface RecorderWindow {
+      __e2eEngineRequests?: unknown[];
+    }
+    const w = window as unknown as RecorderWindow;
+    w.__e2eEngineRequests = [];
+    const original = Worker.prototype.postMessage as (this: Worker, ...args: unknown[]) => void;
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]): void {
+      w.__e2eEngineRequests?.push(args[0]);
+      original.apply(this, args);
+    };
+  });
+}
+
+/** 读取本次会话内记录到的引擎请求（无请求时返回空数组）。 */
+export async function readEngineRequests(page: Page): Promise<E2eEngineRequest[]> {
+  return page.evaluate(() => {
+    const w = window as unknown as { __e2eEngineRequests?: unknown[] };
+    return (w.__e2eEngineRequests ?? []).filter(
+      (value): value is E2eEngineRequest =>
+        typeof value === 'object' &&
+        value !== null &&
+        typeof (value as { type?: unknown }).type === 'string',
+    );
+  });
+}
+
+/** v1 老库预置参数：图片记录故意不含 sourceId，等待 v1→v2 upgrade 回填。 */
+export interface SeedV1Options {
+  projectId: string;
+  projectName: string;
+  images: Array<{ id: string; fileName: string; createdAt: string }>;
+  pngBase64: string;
+}
+
+/**
+ * 在应用脚本执行前预置 IndexedDB v1（库名 vision-studio + 五个 store），
+ * 并写入 lastProjectId 让应用初始化后直接选中老项目。
+ * sessionStorage 标记保证后续 reload 不重复播种，只触发幂等性验证。
+ */
+export async function seedV1Database(page: Page, options: SeedV1Options): Promise<void> {
+  await page.addInitScript((seed: SeedV1Options) => {
+    if (sessionStorage.getItem('e2e-v1-seeded') === '1') {
+      return;
+    }
+    localStorage.setItem('vision-studio-last-project', seed.projectId);
+    const opening = indexedDB.open('vision-studio', 1);
+    opening.onupgradeneeded = () => {
+      const db = opening.result;
+      const projects = db.createObjectStore('projects', { keyPath: 'id' });
+      projects.createIndex('updatedAt', 'updatedAt');
+      const images = db.createObjectStore('images', { keyPath: 'id' });
+      images.createIndex('projectId', 'projectId');
+      images.createIndex('projectId_createdAt', ['projectId', 'createdAt']);
+      db.createObjectStore('thumbs', { keyPath: 'id' });
+      const models = db.createObjectStore('models', { keyPath: 'id' });
+      models.createIndex('projectId', 'projectId');
+      const annotations = db.createObjectStore('annotations', { keyPath: 'id' });
+      annotations.createIndex('imageId', 'imageId');
+      annotations.createIndex('projectId', 'projectId');
+    };
+    opening.onsuccess = () => {
+      const db = opening.result;
+      const bytes = Uint8Array.from(atob(seed.pngBase64), (ch) => ch.charCodeAt(0));
+      const blob = new Blob([bytes], { type: 'image/png' });
+      const tx = db.transaction(
+        ['projects', 'images', 'thumbs', 'models', 'annotations'],
+        'readwrite',
+      );
+      tx.objectStore('projects').put({
+        id: seed.projectId,
+        name: seed.projectName,
+        createdAt: '2020-01-01T00:00:00.000Z',
+        updatedAt: '2020-01-02T00:00:00.000Z',
+        graph: { nodes: [], edges: [] },
+        labels: ['目标'],
+        stats: {
+          imageCount: seed.images.length,
+          nodeCount: 0,
+          annotationCount: 0,
+          modelCount: 0,
+        },
+      });
+      for (const item of seed.images) {
+        // 故意不写 sourceId：模拟 v1 老记录，等待 upgrade 事务回填
+        tx.objectStore('images').put({
+          id: item.id,
+          projectId: seed.projectId,
+          fileName: item.fileName,
+          width: 32,
+          height: 32,
+          sizeBytes: bytes.length,
+          mimeType: 'image/png',
+          createdAt: item.createdAt,
+          thumbWidth: 32,
+          thumbHeight: 32,
+          blob,
+        });
+        tx.objectStore('thumbs').put({ id: item.id, blob });
+      }
+      tx.oncomplete = () => {
+        sessionStorage.setItem('e2e-v1-seeded', '1');
+        db.close();
+      };
+      tx.onerror = () => db.close();
+    };
+  }, options);
+}
