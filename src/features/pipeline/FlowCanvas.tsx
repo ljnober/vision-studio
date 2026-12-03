@@ -20,7 +20,7 @@
  * 红线：组件零 IndexedDB 直触；不 import 任何引擎/执行器实现。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Box } from '@mui/material';
+import { Box, GlobalStyles } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import {
   Background,
@@ -438,14 +438,12 @@ function FlowCanvasInner(): JSX.Element {
         defaultEdgeOptions={{ style: { stroke: vs.edge, strokeWidth: 1.6 } }}
       >
         {/* 画布容器底色 + React Flow 控件主题化（01 §6.2 要点 4/5/6）：
-            DOM 覆写走 var(--vs-*)，随 data-vs-theme 自动切换，无需重渲染。 */}
-        <Box
-          component="style"
-          sx={{
-            display: 'block',
-          }}
-        >
-          {`
+            DOM 覆写走 var(--vs-*)，随 data-vs-theme 自动切换，无需重渲染。
+            用 GlobalStyles 注入全局 <style>（Emotion 管理，标签默认不可见）；
+            切勿改回「用 Box 伪装 style 标签并覆写 display:block」——
+            覆写 display 会让 style 的 textContent（CSS 源码）当作文本渲染在画布上。 */}
+        <GlobalStyles
+          styles={`
             .vs-flow-theme { background: var(--vs-canvas-bg); }
             .vs-flow-theme .react-flow__edge-path { stroke: var(--vs-edge); }
             .vs-flow-theme .react-flow__edge.selected .react-flow__edge-path {
@@ -488,7 +486,7 @@ function FlowCanvasInner(): JSX.Element {
             }
             .vs-flow-theme .react-flow__minimap-mask { fill: var(--vs-minimap-mask); }
           `}
-        </Box>
+        />
         <Background gap={18} size={1} color={vs.canvasGrid} />
         <Controls showInteractive={false} />
         <MiniMap pannable zoomable nodeColor={nodeColor} nodeStrokeWidth={2} />
