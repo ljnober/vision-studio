@@ -8,8 +8,9 @@
  * - 输入 Mat 装配（端口缺省抛 AppError{MISSING_INPUT}）；
  * - 灰度/位深转换与结果 Mat 构造。
  *
- * 泄漏约定（红线）：本文件所有新建 Mat 的所有权随返回值转移给调用方；
- * 「读取型」辅助（toGray8U 原样分支/视 image 输入只读）返回的 Mat 所有权不变。
+ * 泄漏约定（红线）：本文件所有 ensure 系列 / to 系列辅助一律返回**新建 Mat**，所有权随返回值
+ * 转移给调用方（执行器 finally / 引擎统一 delete 即可）；require* 返回的是引擎或上游
+ * 持有的输入 Mat，调用方只读、禁止释放。
  */
 import type { CvMat, CvModule } from '@engine/cv/cvTypes';
 import type { ExecutionContext, ParamField } from '@shared/contracts/executor';
@@ -121,13 +122,20 @@ export function toGray8U(cv: CvModule, mat: CvMat): CvMat {
   return gray;
 }
 
-/** 保证输出 CV_8U：已是直接返回（所有权不变）；否则 convertTo 新建。 */
+/**
+ * 保证输出为 CV_8U 深度的**新建 Mat**（通道数保持不变）。
+ * 注意 Mat.type() 是「深度 + 通道」完整类型码（CV_8UC1=0、CV_8UC3=16），
+ * 不能拿它和深度码 cv.CV_8U 比较来判断是否已 8U；即便已是 8U 也必须新建，
+ * 否则与执行器 finally 中的 dst.delete() 冲突（use-after-free）。
+ * 所有权归调用方，由引擎统一回收。
+ */
 export function ensureOutput8U(cv: CvModule, mat: CvMat): CvMat {
-  if (mat.type() === cv.CV_8U) {
-    return mat;
-  }
   const out = new cv.Mat();
-  mat.convertTo(out, cv.CV_8U, 1, 0);
+  if (mat.depth() === cv.CV_8U) {
+    mat.copyTo(out);
+  } else {
+    mat.convertTo(out, cv.CV_8U, 1, 0);
+  }
   return out;
 }
 
@@ -135,7 +143,8 @@ export function ensureOutput8U(cv: CvModule, mat: CvMat): CvMat {
 export function toBgr3New(cv: CvModule, mat: CvMat): CvMat {
   const out = new cv.Mat();
   const ch = mat.channels();
-  if (ch === 3 && mat.type() === cv.CV_8U) {
+  // 用深度码判定（type() 是完整类型码，CV_8UC3=16 ≠ cv.CV_8U=0）
+  if (ch === 3 && mat.depth() === cv.CV_8U) {
     mat.copyTo(out);
   } else if (ch === 1) {
     cv.cvtColor(mat, out, cv.COLOR_GRAY2BGR);

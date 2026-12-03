@@ -29,5 +29,11 @@ Thumbs.db
 # 覆盖率
 coverage/
 
+# Playwright E2E 产物
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+
 # TS 增量构建产物
 *.tsbuildinfo

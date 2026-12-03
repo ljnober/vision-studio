@@ -91,7 +91,7 @@ export default function AnnotateCanvas(): JSX.Element {
   const imageMeta = useMemo(() => {
     void projectId;
     return store.getState().imageMetaCache[imageId ?? ''] ?? null;
-  }, [imageId, projectId, store, annotations.length, objectUrl]);
+  }, [imageId, projectId, store]);
 
   /* —— 图像加载：imageId 变化 → getImageBlob → objectURL → Image 解码 —— */
   useEffect(() => {
@@ -128,11 +128,11 @@ export default function AnnotateCanvas(): JSX.Element {
         };
         img.onerror = () => {
           releaseBlobUrl(localUrl);
-          useUiToastError('图像解码失败，无法标注');
+          reportUiError('图像解码失败，无法标注');
         };
         img.src = localUrl;
       } catch (error) {
-        useUiToastError(toAppError(error).message);
+        reportUiError(toAppError(error).message);
       }
     })();
     return () => {
@@ -145,7 +145,7 @@ export default function AnnotateCanvas(): JSX.Element {
 
   /** 统一错误 toast（组件内不拼文案，错误消息经参数传入）。 */
   const toastError = useCallback((message: string) => {
-    useUiToastError(message);
+    reportUiError(message);
   }, []);
 
   /* —— 渲染循环：任何状态变化重绘 —— */
@@ -215,7 +215,7 @@ export default function AnnotateCanvas(): JSX.Element {
       ctx.textAlign = 'center';
       ctx.fillText('请先在「图像源」中选择一张图像', cssW / 2, cssH / 2);
     }
-  }, [hoverId, hoveredId, cursorImage]);
+  }, [hoveredId, cursorImage]);
 
   /** 渲染依赖：hover/光标/视图变化都要重绘。 */
   useEffect(() => {
@@ -482,7 +482,7 @@ export default function AnnotateCanvas(): JSX.Element {
 }
 
 /** 组件级错误 toast 辅助（文案由调用方传入，本函数只做转发）。 */
-function useUiToastError(message: string): void {
+function reportUiError(message: string): void {
   // 动态引用避免循环依赖 uiStore（仅函数引用，无 hook 违规）
   import('@shared/stores/uiStore').then(({ useUiStore }) => {
     useUiStore.getState().toast(message, 'error');

@@ -1,9 +1,10 @@
 /**
  * ProjectsPage —— 项目管理页（T12，替换 T02 占位）。
- * 挂载即 init（载列表 + 恢复上次项目）；网格展示 ProjectCard；
- * 「新建项目」打开 NewProjectDialog；无项目空态引导创建。
+ * 网格展示 ProjectCard；「新建项目」打开 NewProjectDialog；无项目空态引导创建。
+ * 注：项目 store 的 init（载列表 + 恢复上次项目）由 App 层挂载时统一调用（T13 接线），
+ * 本页不再重复触发，避免两处初始化竞态。
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Box, Button, Grid, Paper, Typography } from '@mui/material';
 import FolderOpenOutlined from '@mui/icons-material/FolderOpenOutlined';
 import AddOutlined from '@mui/icons-material/AddOutlined';
@@ -21,13 +22,7 @@ export default function ProjectsPage(): JSX.Element {
   const { projects, currentId, status } = useProjectStore(
     useShallow((s) => ({ projects: s.projects, currentId: s.currentId, status: s.status })),
   );
-  const init = useProjectStore((s) => s.init);
   const [dialogOpen, setDialogOpen] = useState(false);
-
-  // 挂载即 init（幂等：重复调用以最新会话结果为准）
-  useEffect(() => {
-    void init();
-  }, [init]);
 
   return (
     <Box sx={{ height: '100%', overflow: 'auto', p: 3, boxSizing: 'border-box' }}>

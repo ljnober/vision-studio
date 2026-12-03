@@ -45,6 +45,52 @@ export const MESSAGES = {
   GRAPH_SAVED: '画布结构已保存',
   GRAPH_HAS_CYCLE: '工具流中存在循环连接，请检查连线',
   GRAPH_NODE_RUNNING: (title: string): string => `正在运行「${title}」…`,
+  /** 画布无节点时运行整线的提示。 */
+  PIPELINE_EMPTY_CANVAS: '画布为空，请先添加工具块',
+  /** 整线运行中某节点失败、后续节点被中止。 */
+  PIPELINE_INTERRUPTED: '工具流运行中断，请查看节点错误信息',
+  /** 单节点运行成功。 */
+  GRAPH_NODE_DONE: (title: string): string => `「${title}」运行完成`,
+  /** 清空画布成功。 */
+  GRAPH_CLEARED: '画布已清空',
+  /** 清空画布的确认框标题。 */
+  GRAPH_CLEAR_CONFIRM_TITLE: '清空画布',
+  /** 清空画布的确认框说明。 */
+  GRAPH_CLEAR_CONFIRM_CONTENT: '将删除画布上的全部工具块与连线，此操作不可恢复。',
+  /** 清空画布的确认按钮文案。 */
+  GRAPH_CLEAR_CONFIRM_BUTTON: '清空',
+  /** 画布为空时的引导标题。 */
+  GRAPH_EMPTY_TITLE: '画布为空',
+  /** 画布为空时的引导说明。 */
+  GRAPH_EMPTY_DESCRIPTION: '从左侧工具面板点击或拖入工具块开始搭建流水线',
+  /** 未选中节点时的参数面板引导标题。 */
+  GRAPH_NO_NODE_SELECTED: '未选中节点',
+  /** 未选中节点时的参数面板引导说明。 */
+  GRAPH_NO_NODE_SELECTED_DESCRIPTION: '在画布中点击一个工具块，即可在此调整其参数',
+  /** 工具块未注册、参数不可编辑。 */
+  GRAPH_TOOL_NOT_REGISTERED: '该工具块未注册，无法编辑参数',
+  /** 当前项目没有可用模型（模型经 ParamPanel 的 model 字段上传绑定，无独立导入页）。 */
+  GRAPH_NO_MODEL_AVAILABLE: '当前项目暂无可用模型，请上传本机 .onnx 模型文件后在此绑定',
+  /** model 字段的上传按钮文案。 */
+  GRAPH_MODEL_UPLOAD: '上传 .onnx 模型',
+  /** model 字段上传中的提示。 */
+  GRAPH_MODEL_UPLOADING: '正在上传模型…',
+  /** model 字段上传区的说明。 */
+  GRAPH_MODEL_UPLOAD_HINT: '选择本机 .onnx 文件上传到当前项目（≤500MB），上传后自动绑定到本节点',
+  /** 预览对话框中节点无预览图。 */
+  GRAPH_NO_PREVIEW: '该节点暂无预览图',
+  /** 预览对话框标题兜底（节点不存在时）。 */
+  GRAPH_PREVIEW_DEFAULT_TITLE: '节点预览',
+  /** 未选中节点时「运行选中节点」按钮的悬浮提示。 */
+  GRAPH_SELECT_NODE_HINT: '请先在画布中选中一个节点',
+  /** 模型下拉中的「未绑定模型」选项。 */
+  GRAPH_MODEL_UNBOUND: '未绑定模型',
+  /** 无项目时工作台的引导说明。 */
+  PIPELINE_SELECT_PROJECT_HINT: '请先在「项目管理」中创建或选择一个项目，再回到工具流画布',
+  /** 「预览选中节点」按钮文案。 */
+  GRAPH_PREVIEW_SELECTED: '预览选中节点',
+  /** 画布底部结果预览条的标题。 */
+  GRAPH_RESULT_STRIP: '结果预览',
 
   /* —— 标注 —— */
   ANNOTATION_SAVED: '标注已保存',
@@ -66,6 +112,12 @@ export const MESSAGES = {
   STORAGE_QUOTA_EXCEEDED: '浏览器存储空间不足，请删除部分项目或图片后重试',
 
   /* —— 通用 —— */
+  /** 网络断开提示。 */
+  NETWORK_OFFLINE: '网络连接已断开，部分功能不可用',
+  /** 网络恢复提示。 */
+  NETWORK_ONLINE: '网络连接已恢复',
+  /** 项目重命名为空时的提示。 */
+  PROJECT_NAME_EMPTY: '项目名称不能为空',
   CONFIRM_DELETE_PROJECT: (name: string): string =>
     `确定删除项目「${name}」吗？其图像、标注与模型将一并删除，此操作不可恢复。`,
   CONFIRM_DELETE_IMAGE: '确定删除该图像吗？其标注将一并删除。',

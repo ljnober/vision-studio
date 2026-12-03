@@ -2,6 +2,21 @@
  * Zustand store 接口契约（★ 冻结，ARCHITECTURE.md 2.7 节）。
  * 实现位于各 feature 目录（T09–T12）与 src/shared/stores（T02）；
  * 本文件只承载接口签名，不含实现。
+ *
+ * ── 契约版本 v1.1（QA 回归后修订，主理人批准）────────────────────────────
+ * 本文件整体冻结，仅 PipelineStore 做了一处**修改**与一处**新增**：
+ * 1) 【修改】PipelineStore.loadForProject(graph: PipelineGraph): void
+ *    → loadForProject(graph: PipelineGraph, projectId: ProjectId): void
+ *    理由：画布归属项目是一等概念（QA 架构性问题 #1）。落库目标若取自
+ *    settingsStore.lastProjectId（偏好而非归属），切项目瞬间会发生
+ *    「A 的图被写进 B」的跨项目串写。归属由载入入口显式传入并由 store 持有。
+ * 2) 【新增】PipelineStore.projectId / runningImageId / setRunningImageId
+ *    理由：① 归属项目的对外可观察形态；② runningImageId 为本次运行的输入图像 id，
+ *    是 overlay 坐标参考系的唯一权威来源（overlay 坐标是引擎对那次输入图生成的
+ *    原图像素坐标，不可改用「当前选中图像」的尺寸）。
+ * 其余接口成员一字未改；其他契约文件（types/constants/executor/engine/
+ * workerProtocol/persistence）保持冻结不变。
+ * ─────────────────────────────────────────────────────────────────────────
  */
 import type {
   Annotation,
@@ -38,7 +53,10 @@ export interface ProjectStore {
   renameProject(id: ProjectId, name: string): Promise<void>;
   /** 级联删除（二次确认由 UI ConfirmDialog 负责） */
   deleteProject(id: ProjectId): Promise<void>;
-  /** 切换项目上下文：联动 imageStore.loadForProject / pipelineStore.loadForProject / annotateStore.clear */
+  /**
+   * 切换项目上下文：联动 imageStore.loadForProject /
+   * pipelineStore.loadForProject(graph, id)（v1.1：传入归属项目 id）/ annotateStore.clear
+   */
   selectProject(id: ProjectId): Promise<void>;
   refreshStats(id: ProjectId): Promise<void>;
 }
@@ -74,8 +92,22 @@ export interface PipelineStore {
   selectedNodeId: NodeId | null;
   states: Record<NodeId, NodeRunState>;
   running: boolean;
-  /** 载入项目图结构（selectProject 联动调用）；空项目给出初始引导态 */
-  loadForProject(graph: PipelineGraph): void;
+  /**
+   * 画布归属项目 id（v1.1 新增）：落库目标项目的唯一依据。
+   * null = 画布未绑定项目（引导态，编辑不落库）。
+   */
+  projectId: ProjectId | null;
+  /**
+   * 本次运行的输入图像 id（v1.1 新增）：overlay 坐标参考系的权威来源。
+   * overlay 坐标是引擎对「那次运行所用图」生成的原图像素坐标，
+   * 不得改用当前选中图像的尺寸（切换选中图后参考系会漂移）。
+   */
+  runningImageId: ImageId | null;
+  /**
+   * 载入项目图结构（selectProject 联动调用）；空项目给出初始引导态。
+   * v1.1：第二参数为画布归属项目 id，载入时写入 store.projectId。
+   */
+  loadForProject(graph: PipelineGraph, projectId: ProjectId): void;
   /** 参数取 createDefaultParams；防抖 saveGraph */
   addNode(kind: NodeKind, position: Point2D): PipelineNode;
   updateNodePosition(id: NodeId, position: Point2D): void;
@@ -92,6 +124,8 @@ export interface PipelineStore {
   removeNode(id: NodeId): void;
   setNodeState(nodeId: NodeId, st: NodeRunState): void;
   setRunning(v: boolean): void;
+  /** 显式设置本次运行的输入图像 id（v1.1 新增；setRunning(true) 已自动快照当前选中图） */
+  setRunningImageId(id: ImageId | null): void;
   clear(): void;
 }
 

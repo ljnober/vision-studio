@@ -6,8 +6,6 @@
 import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { Box, CircularProgress } from '@mui/material';
-import { APP_BAR_HEIGHT } from './Layout/AppBar';
-import { SIDEBAR_WIDTH } from './Layout/Sidebar';
 
 /* —— 四页懒加载占位（T09–T12 用真实页面组件同名替换） —— */
 const ProjectsPage = lazy(async () => import('./pages/ProjectsPage'));
@@ -40,9 +38,7 @@ export default function Router(): JSX.Element {
       sx={{
         flex: 1,
         minWidth: 0,
-        // 内容区从侧栏右侧开始、顶栏下方开始
-        ml: SIDEBAR_WIDTH,
-        pt: `${APP_BAR_HEIGHT}px`,
+        // 布局偏移由 App.tsx 的 row Stack 承担，此处不再重复 ml/pt
         height: '100%',
         boxSizing: 'border-box',
         overflow: 'hidden',

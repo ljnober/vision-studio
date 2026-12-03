@@ -209,8 +209,10 @@ export class EngineClient {
     }
     if (this.inflight !== null) {
       const prev = this.inflight;
-      this.inflight = null;
+      // 先取消再清空：降级路径的 cancel() 依赖 inflight.controller 找到当前请求；
+      // 若先清空，上一个请求的 controller 永远不会被 abort。
       this.cancel();
+      this.inflight = null;
       prev.reject(errCancelled('已被新请求取代'));
     }
 
@@ -221,6 +223,24 @@ export class EngineClient {
       }
       const engine = this.fallback.engine;
       const controller = new AbortController();
+
+      // 降级路径同样登记 inflight，否则 cancel() 拿不到 controller → 取消无效。
+      // 用显式 deferred 转发引擎 Promise 的结算，便于结算时只清理本次请求，
+      // 不误伤已接管单飞行槽位的后续请求。
+      let resolveTracked!: (report: RunReport) => void;
+      let rejectTracked!: (error: unknown) => void;
+      const tracked = new Promise<RunReport>((resolve, reject) => {
+        resolveTracked = resolve;
+        rejectTracked = reject;
+      });
+      this.inflight = {
+        requestId: req.requestId,
+        onNodeState,
+        controller,
+        resolve: resolveTracked,
+        reject: rejectTracked,
+      };
+
       let promise: Promise<RunReport>;
       if (req.type === 'runPipeline') {
         promise = engine.runPipeline(req.graph, req.imageId, controller.signal, {
@@ -238,12 +258,17 @@ export class EngineClient {
         // cancel 请求不走降级派发（dispatch 只接收 run 类请求）
         promise = Promise.reject(errCancelled('cancel 请求无需执行'));
       }
-            return promise.then(
-        (report) => report,
-        (e) => {
-          throw toAppError(e);
+      void promise.then(
+        (report) => {
+          this.clearInflight(req.requestId);
+          resolveTracked(report);
+        },
+        (error: unknown) => {
+          this.clearInflight(req.requestId);
+          rejectTracked(toAppError(error));
         },
       );
+      return tracked;
     }
 
     // worker 路径
@@ -287,6 +312,13 @@ export class EngineClient {
         this.inflight = null;
         inflight.reject(event.error);
         break;
+    }
+  }
+
+  /** 仅清理指定请求的单飞行记录（后续请求已接管时不误伤）。 */
+  private clearInflight(requestId: string): void {
+    if (this.inflight?.requestId === requestId) {
+      this.inflight = null;
     }
   }
 

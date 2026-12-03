@@ -52,15 +52,33 @@ export const useImageStore = create<ImageStore>()((set, get) => ({
   upload: null,
 
   loadForProject: async (projectId) => {
+    // 记录切换前的上下文（R-07 跨项目取图防护）：
+    // previousProjectId = 当前 selectedId 所属的项目；previousSelectedId = 当时的选中图。
+    const previousProjectId = lastLoadedProjectId;
+    const previousSelectedId = get().selectedId;
+    // 同一项目重载（如从「图像源」页返回）保留选中态；切到别的项目则即刻清空。
+    const sameProject = previousProjectId === projectId && previousSelectedId !== null;
     lastLoadedProjectId = projectId;
-    set({ status: 'loading', upload: null });
+    set({
+      status: 'loading',
+      upload: null,
+      // 切项目即刻清空：旧 selectedId 属于上一个项目，若保留到新列表载入完成，
+      // 会出现「用项目 A 的图像 id 跑项目 B 的流水线」的跨项目取图。
+      selectedId: sameProject ? previousSelectedId : null,
+    });
     try {
       const images = await listImageAssets(projectId);
       // 已切到其他项目：丢弃过期结果
       if (lastLoadedProjectId !== projectId) {
         return;
       }
-      set({ images, status: 'ready' });
+      // 归属复核：仅当保留的选中图确实还在本项目列表中时才继续选中，
+      // 否则保持 null（不得跨项目取图）。
+      const selectedId =
+        sameProject && images.some((img) => img.id === previousSelectedId)
+          ? previousSelectedId
+          : null;
+      set({ images, selectedId, status: 'ready' });
     } catch (error) {
       if (lastLoadedProjectId !== projectId) {
         return;

@@ -9,7 +9,6 @@ import PhotoLibraryOutlined from '@mui/icons-material/PhotoLibraryOutlined';
 import AccountTreeOutlined from '@mui/icons-material/AccountTreeOutlined';
 import EditOutlined from '@mui/icons-material/EditOutlined';
 import { NavLink } from 'react-router-dom';
-import { APP_BAR_HEIGHT } from './AppBar';
 
 /** 侧栏宽度（px）。 */
 export const SIDEBAR_WIDTH = 208;
@@ -42,8 +41,8 @@ export default function Sidebar(): JSX.Element {
         bgcolor: 'background.paper',
         borderRight: 1,
         borderColor: 'divider',
-        // 顶栏下方起铺满剩余高度
-        height: `calc(100% - ${APP_BAR_HEIGHT}px)`,
+        // 作为 row Stack 的子项，直接铺满工作区剩余高度
+        height: '100%',
         pt: 1,
       }}
     >

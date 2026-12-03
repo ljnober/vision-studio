@@ -103,11 +103,11 @@ export default function ThumbGrid({ images, selectedId, onOpen, onDelete }: Thum
       <Grid container spacing={1.5}>
         {rendered.map((meta) => (
           <Grid item key={meta.id} xs={6} sm={4} md={3} lg={2}>
-            <div
-              ref={(el) => registerCell(meta.id, el)}
-              data-image-id={meta.id}
-              style={{ display: 'contents' }}
-            >
+            {/*
+             * 必须保留盒模型：display:contents 不生成 box，IntersectionObserver 不会回调，
+             * visibleIds 永远为空 → 缩略图停在 Skeleton。
+             */}
+            <div ref={(el) => registerCell(meta.id, el)} data-image-id={meta.id}>
               <ThumbCell
                 meta={meta}
                 visible={visibleIds.has(meta.id)}

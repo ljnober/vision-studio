@@ -42,7 +42,7 @@ const PARAM_SCHEMA: readonly ParamField[] = [
     label: '模型',
     type: 'model',
     default: null,
-    help: '从「模型库」选择本项目的 .onnx 分割模型',
+    help: '选择本项目的 .onnx 分割模型，可在此上传本地模型文件',
   },
   {
     key: 'inputWidth',

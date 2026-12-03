@@ -20,7 +20,10 @@ import { useUiStore } from '@shared/stores/uiStore';
 import { useSettingsStore } from '@shared/stores/settingsStore';
 import { useImageStore } from '../images/useImageStore';
 import { useAnnotateStore } from '../annotate/useAnnotateStore';
-import type { ProjectId } from '@shared/types';
+// pipeline store 不反向依赖 project store（v1.1 起其项目归属由 loadForProject 显式传入），
+// 故此处单向引用 projects → pipeline，无循环依赖。
+import { usePipelineStore } from '../pipeline/usePipelineStore';
+import type { Project, ProjectId } from '@shared/types';
 import type { ProjectStore } from '@shared/contracts/stores';
 
 /** 最近一次 init/load 的会话序号（StrictMode 双挂载/竞态丢弃过期结果）。 */
@@ -29,7 +32,7 @@ let initSeq = 0;
 /**
  * useProjectStore —— 项目状态（全局单例 store）。
  * - init：App 挂载调用一次；载列表并恢复 settingsStore.lastProjectId 对应项目；
- * - selectProject：三 store 联动入口（image/annotate/pipeline，pipeline 留 T13 接线 TODO）；
+ * - selectProject：三 store 联动入口（image/annotate/pipeline）；
  * - createProject：成功后自动 selectProject（新建即进入工作上下文）；
  * - deleteProject：二次确认由 UI 层负责，本 action 只做删除+联动清理+统计；
  * - refreshStats：图像/标注/模型增删后由相应 store 调用，重算 stats 并回写列表。
@@ -81,7 +84,7 @@ export const useProjectStore = create<ProjectStore>()((set, get) => ({
     try {
       const trimmed = name.trim();
       if (trimmed.length === 0) {
-        useUiStore.getState().toast('项目名称不能为空', 'warning');
+        useUiStore.getState().toast(MESSAGES.PROJECT_NAME_EMPTY, 'warning');
         return;
       }
       const merged = await patchProject(id, { name: trimmed });
@@ -110,11 +113,13 @@ export const useProjectStore = create<ProjectStore>()((set, get) => ({
         };
       });
       if (wasCurrent) {
-        // 清理三个功能 store 的项目上下文
+        // 清理四个功能 store 的项目上下文
         useImageStore.getState().clear();
         useAnnotateStore.getState().resetForProject(null);
+        usePipelineStore.getState().clear();
+        // clear() 保留画布归属（供「清空画布」后继续落库）；项目已删除，此处显式解绑
+        usePipelineStore.setState({ projectId: null, runningImageId: null });
         useSettingsStore.getState().setLastProject(null);
-        // TODO(T13 接线): usePipelineStore.getState().clear();（T09 落地后统一接线）
       }
       useUiStore.getState().toast(MESSAGES.PROJECT_DELETED);
     } catch (error) {
@@ -123,30 +128,63 @@ export const useProjectStore = create<ProjectStore>()((set, get) => ({
   },
 
   selectProject: async (id: ProjectId) => {
-    const known = get().projects.some((p) => p.id === id);
-    if (!known) {
-      // 防御：列表外 id（如恢复竞态）先拉详情确认存在
-      try {
-        const { getProject } = await import('@persistence');
-        const detail = await getProject(id);
-        if (detail === undefined) {
+    const listed = get().projects.find((p) => p.id === id);
+    /**
+     * 画布图结构取值：**IndexedDB 为权威源**。
+     *
+     * 画布编辑经 pipelineStore.persistGraph → saveGraph 直接落库，
+     * 不回写内存中的 projects 列表，故列表内的 graph 可能是旧值；
+     * 直接用列表值会把用户已保存的画布编辑覆盖掉。
+     * 因此统一从 DB 取项目详情：
+     * - 列表内 id → 用 detail.graph 覆盖列表内的旧 graph（DB 权威值）；
+     * - 列表外 id → 用 detail.graph 并把 detail 插入列表头部（防御：恢复竞态）。
+     */
+    let project: Project | null = null;
+    try {
+      const { getProject } = await import('@persistence');
+      const detail = await getProject(id);
+      if (detail === undefined) {
+        // 项目确实不存在
+        if (listed === undefined) {
           useUiStore.getState().toast(MESSAGES.PROJECT_NOT_SELECTED, 'warning');
           return;
         }
-        set((s) => ({ projects: [detail, ...s.projects] }));
-      } catch (error) {
+        // 列表里有但 DB 读不到（异常数据）：以列表值为准继续，不阻断切换
+        project = listed;
+      } else {
+        project = detail;
+      }
+    } catch (error) {
+      if (listed === undefined) {
+        // 列表外 id 且 DB 读失败：无法确认存在，直接报错
         useUiStore.getState().toast(toAppError(error).message, 'error');
         return;
       }
+      // 列表内 id 且 DB 读失败：降级用列表值（可能是旧 graph），不阻断切换
+      useUiStore.getState().toast(toAppError(error).message, 'error');
+      project = listed;
     }
+    const target = project;
+    set((s) => ({
+      projects: (listed === undefined
+        ? [target, ...s.projects]
+        : s.projects.map((p) => (p.id === id ? target : p))
+      ).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    }));
     set({ currentId: id });
     useSettingsStore.getState().setLastProject(id);
+    // 画布联动（T13 接线；v1.1 修订）：
+    // 顺序红线 —— loadForProject 必须晚于 setLastProject(id)。
+    // v1.1 起 pipelineStore 不再读 settingsStore.lastProjectId 作为落库目标，
+    // 归属项目由 loadForProject(graph, projectId) 显式写入 store.projectId；
+    // 此处传入 id 保证「画布内容」与「落库目标」始终是同一个项目，杜绝跨项目串写。
+    //
+    // 放在图像载入（await）之前同步执行：避免「画布已切换、图像仍在异步载入」的窗口期，
+    // 该窗口内用户若触发运行，随后到达的 loadForProject 会把运行态清掉。
+    usePipelineStore.getState().loadForProject(target.graph, id);
     // 三 store 联动（契约 stores.ts ProjectStore.selectProject 注释约定）
     await useImageStore.getState().loadForProject(id);
     useAnnotateStore.getState().resetForProject(id);
-    // TODO(T13 接线): usePipelineStore.getState().loadForProject(graph)——
-    //   T09 pipelineStore 未落地；届时在此处取本项目 graph（projects 列表内已含）
-    //   调 usePipelineStore.getState().loadForProject(project.graph) 即可。
     void newId; // 保持 id 工具引用（P1 项目内生成场景预留）
   },
 

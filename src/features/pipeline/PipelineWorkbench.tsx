@@ -1,0 +1,220 @@
+/**
+ * PipelineWorkbench —— 节点式画布工作台顶层容器（T09 / T13 集成联调）。
+ *
+ * 布局：顶部 Toolbar ｜ 左侧 ToolPalette ｜ 中间 FlowCanvas ｜ 右侧 ParamPanel ｜ 底部结果预览条。
+ *
+ * 职责：
+ * - 无项目 → EmptyState 引导（文案 MESSAGES.PROJECT_NOT_SELECTED）；
+ * - 已选项目但画布为空 → 画布**内**浮层引导从左侧工具面板拖入工具块
+ *   （画布层始终挂载，浮层 pointer-events: none，不阻断工具块拖入落点）；
+ * - 承载 PreviewDialog：底部预览条点击缩略图 / 「预览选中节点」按钮 / 画布层派发的
+ *   `vs:pipeline:preview` 自定义事件（detail: { nodeId }）三条入口均可放大预览。
+ *
+ * v1.1 载入入口收敛（QA 架构性问题 #2）：
+ * 原先本组件有一个「项目上下文变化即 loadForProject」的兜底 effect，与
+ * `useProjectStore.selectProject` 里的载入调用形成**两个入口**，两者在切项目
+ * 瞬间存在竞态（lastProjectId 已切到 B、载入尚未执行 → 画布编辑串写到 B）。
+ * 现已删除该兜底 effect，**唯一入口**为 `useProjectStore.selectProject`：
+ * - SPA 直达 #/pipeline 且有上次项目 → `useProjectStore.init()` → selectProject(lastId) ✅
+ * - 新建项目 → createProject → selectProject ✅
+ * - 项目页/顶栏切换项目 → selectProject ✅
+ * - 删除当前项目 → deleteProject 显式 `pipelineStore.clear()` ✅（本组件不再兜底）
+ */
+import { useEffect, useMemo, useState } from 'react';
+import { Box, Button, Paper, Stack, Typography } from '@mui/material';
+import AccountTreeOutlined from '@mui/icons-material/AccountTreeOutlined';
+import VisibilityOutlined from '@mui/icons-material/VisibilityOutlined';
+import { useShallow } from 'zustand/react/shallow';
+import { MESSAGES } from '@shared/constants/messages';
+import EmptyState from '@shared/components/EmptyState';
+import type { NodeId } from '@shared/types';
+import { usePipelineStore } from './usePipelineStore';
+import { nodeTitle } from './nodeTitle';
+import { useProjectStore } from '../projects/useProjectStore';
+import Toolbar from './Toolbar';
+import ParamPanel from './ParamPanel';
+import PreviewDialog from './PreviewDialog';
+import ToolPalette from './ToolPalette';
+import FlowCanvas from './FlowCanvas';
+
+/** 画布层派发预览请求的自定义事件名（点击节点卡片放大预览）。 */
+const PREVIEW_EVENT = 'vs:pipeline:preview';
+
+/** 预览请求事件 detail 结构。 */
+interface PreviewEventDetail {
+  nodeId: NodeId;
+}
+
+/** 判断事件是否为预览请求（跨层通信的鸭子类型判定）。 */
+function isPreviewEvent(event: Event): event is CustomEvent<PreviewEventDetail> {
+  const detail = (event as CustomEvent<PreviewEventDetail>).detail;
+  return (
+    typeof detail === 'object' &&
+    detail !== null &&
+    typeof (detail as PreviewEventDetail).nodeId === 'string'
+  );
+}
+
+/**
+ * PipelineWorkbench：画布工作台整体。
+ * 状态读写一律经 usePipelineStore / useProjectStore，组件零 IndexedDB 直触。
+ */
+export default function PipelineWorkbench(): JSX.Element {
+  const currentId = useProjectStore((s) => s.currentId);
+  const { nodes, selectedNodeId, states } = usePipelineStore(
+    useShallow((s) => ({ nodes: s.nodes, selectedNodeId: s.selectedNodeId, states: s.states })),
+  );
+
+  const [previewNodeId, setPreviewNodeId] = useState<NodeId | null>(null);
+
+  /** 底部预览条条目：有预览图的节点（按画布节点顺序）。 */
+  const previewStrip = useMemo(() => {
+    const items: { nodeId: NodeId; title: string; previewUrl: string }[] = [];
+    for (const node of nodes) {
+      const state = states[node.id];
+      if (state?.previewUrl !== undefined && state.previewUrl.length > 0) {
+        items.push({ nodeId: node.id, title: nodeTitle(node), previewUrl: state.previewUrl });
+      }
+    }
+    return items;
+  }, [nodes, states]);
+
+  /** 订阅画布层的预览请求事件。 */
+  useEffect(() => {
+    const handler = (event: Event): void => {
+      if (isPreviewEvent(event)) {
+        setPreviewNodeId(event.detail.nodeId);
+      }
+    };
+    window.addEventListener(PREVIEW_EVENT, handler);
+    return () => {
+      window.removeEventListener(PREVIEW_EVENT, handler);
+    };
+  }, []);
+
+  /* —— 无项目：引导创建/选择项目 —— */
+  if (currentId === null) {
+    return (
+      <Box sx={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <EmptyState
+          icon={AccountTreeOutlined}
+          title={MESSAGES.PROJECT_NOT_SELECTED}
+          description={MESSAGES.PIPELINE_SELECT_PROJECT_HINT}
+        />
+      </Box>
+    );
+  }
+
+  return (
+    <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <Toolbar />
+
+      <Box sx={{ flex: 1, display: 'flex', minHeight: 0 }}>
+        <ToolPalette />
+
+        <Box sx={{ flex: 1, minWidth: 0, position: 'relative' }}>
+          {/* 画布层始终挂载：保证工具块拖入的落点（onDrop）可用 */}
+          <FlowCanvas />
+          {/* 空态以画布内浮层呈现：pointerEvents:none，不阻断画布拖放与平移缩放 */}
+          {nodes.length === 0 && (
+            <Box
+              sx={{
+                position: 'absolute',
+                inset: 0,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                pointerEvents: 'none',
+              }}
+            >
+              <Paper
+                variant="outlined"
+                sx={{
+                  p: 2.5,
+                  maxWidth: 400,
+                  bgcolor: 'rgba(255,255,255,0.92)',
+                  textAlign: 'center',
+                }}
+              >
+                <EmptyState
+                  icon={AccountTreeOutlined}
+                  title={MESSAGES.GRAPH_EMPTY_TITLE}
+                  description={MESSAGES.GRAPH_EMPTY_DESCRIPTION}
+                />
+              </Paper>
+            </Box>
+          )}
+
+          {/* 预览入口（画布层点击节点卡片亦可触发同一预览） */}
+          <Stack
+            direction="row"
+            justifyContent="flex-end"
+            sx={{ position: 'absolute', right: 12, bottom: 12, zIndex: 5 }}
+          >
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<VisibilityOutlined />}
+              disabled={selectedNodeId === null}
+              onClick={() => setPreviewNodeId(selectedNodeId)}
+            >
+              {MESSAGES.GRAPH_PREVIEW_SELECTED}
+            </Button>
+          </Stack>
+        </Box>
+
+        <ParamPanel />
+      </Box>
+
+      {/* 节点结果预览条：点击任一节点的预览缩略图即可放大查看（PreviewDialog） */}
+      {previewStrip.length > 0 && (
+        <Box
+          sx={{
+            borderTop: 1,
+            borderColor: 'divider',
+            bgcolor: 'background.paper',
+            px: 1.5,
+            py: 1,
+            flexShrink: 0,
+            maxHeight: 132,
+            overflowX: 'auto',
+            overflowY: 'hidden',
+          }}
+        >
+          <Stack direction="row" spacing={1} alignItems="center">
+            <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>
+              {MESSAGES.GRAPH_RESULT_STRIP}
+            </Typography>
+            {previewStrip.map((item) => (
+              <Box
+                key={item.nodeId}
+                component="button"
+                type="button"
+                onClick={() => setPreviewNodeId(item.nodeId)}
+                sx={{
+                  p: 0,
+                  border: '1px solid',
+                  borderColor: item.nodeId === selectedNodeId ? 'primary.main' : 'divider',
+                  borderRadius: 1,
+                  overflow: 'hidden',
+                  cursor: 'pointer',
+                  bgcolor: 'transparent',
+                  lineHeight: 0,
+                }}
+              >
+                <Box
+                  component="img"
+                  src={item.previewUrl}
+                  alt={item.title}
+                  sx={{ display: 'block', height: 88, width: 'auto', maxWidth: 160 }}
+                />
+              </Box>
+            ))}
+          </Stack>
+        </Box>
+      )}
+
+      <PreviewDialog nodeId={previewNodeId} onClose={() => setPreviewNodeId(null)} />
+    </Box>
+  );
+}

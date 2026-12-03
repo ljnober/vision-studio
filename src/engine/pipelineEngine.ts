@@ -321,22 +321,30 @@ export class PipelineEngine {
             throw errInvalidParams(`执行器未返回输出（${node.kind}）`);
           }
           if (isTarget) {
-            const previewUrl = await matToDataUrl(cv, outEntry.mat, PREVIEW_MAX_SIZE, 0.8);
-            final = {
-              nodeId: id,
-              status: 'ok',
-              durationMs: performance.now() - started,
-              overlay: produced.overlay,
-              table: produced.table,
-            };
-            const state: NodeRunState = { status: 'ok', durationMs: final.durationMs, previewUrl };
-            if (produced.overlay) {
-              state.overlay = produced.overlay;
+            // 目标节点输出仅用于生成本次预览，无需传给下游：预览生成后立即回收，
+            // 避免每次「运行选中节点」泄漏一个图像级 Mat。
+            // 该 Mat 不在 outputs/decoded 中，finally 的 releaseAll 不会重复释放。
+            try {
+              const previewUrl = await matToDataUrl(cv, outEntry.mat, PREVIEW_MAX_SIZE, 0.8);
+              final = {
+                nodeId: id,
+                status: 'ok',
+                durationMs: performance.now() - started,
+                overlay: produced.overlay,
+                table: produced.table,
+              };
+              const state: NodeRunState = { status: 'ok', durationMs: final.durationMs, previewUrl };
+              if (produced.overlay) {
+                state.overlay = produced.overlay;
+              }
+              if (produced.table) {
+                state.table = produced.table;
+              }
+              opts.hooks?.onNodeState?.(id, state);
+            } finally {
+              // releaseAll 内置 isDeleted 判定，重复释放也不会抛错
+              releaseAll([outEntry.mat]);
             }
-            if (produced.table) {
-              state.table = produced.table;
-            }
-            opts.hooks?.onNodeState?.(id, state);
             break;
           }
           // 上游节点：输出供下游消费
