@@ -83,7 +83,7 @@ export function drawPolygon(
     for (const p of shape.points) {
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--vs-overlay-halo').trim() || '#ffffff';
       ctx.fill();
       ctx.strokeStyle = opts.color;
       ctx.lineWidth = POLYGON_STYLE.lineWidth / opts.zoom;

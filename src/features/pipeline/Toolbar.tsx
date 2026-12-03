@@ -1,5 +1,5 @@
 /**
- * Toolbar —— 画布顶部工具栏（T09 面板层）。
+ * Toolbar —— 画布顶部工具栏（T09 面板层；v1.2 i18n）。
  *
  * 职责：驱动引擎执行与取消。
  * - 运行整线：`getEngineClient().runPipeline(graph, imageId, onNodeState)`；
@@ -10,7 +10,10 @@
  * 状态回写：onNodeState 逐节点写 `store.setNodeState(nodeId, state)`；
  * 运行期间 `store.setRunning(true)`，结束（成功/失败/取消）一律置回 false。
  * graph 由 store 的 nodes/edges 组装；输入图像取 imageStore.selectedId，
- * 为空时提示 MESSAGES.PIPELINE_NEED_IMAGE 并中止。
+ * 为空时提示 pipeline.needImage 并中止。
+ *
+ * 状态标签统一走 pipeline.state.*（与 NodeCard/PreviewDialog 共用同一组 key，消除重复）。
+ * 浮层样式按 01 §6.2 要点 7：radius md(8)、高 40、图标按钮 32px、shadow-2。
  */
 import { useCallback, useRef, useState } from 'react';
 import { Box, Button, Chip, Stack, Tooltip, Typography } from '@mui/material';
@@ -23,18 +26,20 @@ import { getEngineClient } from '@engine/EngineClient';
 import { toAppError } from '@shared/errors';
 import { MESSAGES } from '@shared/constants/messages';
 import { useUiStore } from '@shared/stores/uiStore';
-import type { NodeId, NodeRunState, PipelineGraph } from '@shared/types';
+import { useTranslation } from '@shared/i18n';
+import type { MessageKey } from '@shared/i18n';
+import type { NodeId, NodeRunState, NodeRunStatus, PipelineGraph } from '@shared/types';
 import { usePipelineStore, isStaleNodeResult, snapshotNodeGenerations } from './usePipelineStore';
 import { nodeTitle } from './nodeTitle';
 import { useImageStore } from '../images/useImageStore';
 
-/** 节点状态中文标签（与画布层 NodeCard 保持一致口径）。 */
-const STATUS_LABEL: Record<NodeRunState['status'], string> = {
-  idle: '待运行',
-  running: '运行中',
-  ok: '完成',
-  error: '失败',
-  cancelled: '已取消',
+/** 节点状态 → 字典 key 映射（三处组件共用，消除重复映射）。 */
+const STATUS_KEY: Record<NodeRunStatus, MessageKey> = {
+  idle: 'pipeline.state.idle',
+  running: 'pipeline.state.running',
+  ok: 'pipeline.state.ok',
+  error: 'pipeline.state.error',
+  cancelled: 'pipeline.state.cancelled',
 };
 
 /** 由 store 的 nodes/edges 组装引擎可消费的图结构。 */
@@ -63,6 +68,7 @@ export default function Toolbar(): JSX.Element {
   const images = useImageStore((s) => s.images);
   const toast = useUiStore((s) => s.toast);
   const confirm = useUiStore((s) => s.confirm);
+  const { t } = useTranslation();
 
   /** 本地忙碌态（避免 store.running 写入前按钮短暂可重复点击）。 */
   const [busy, setBusy] = useState(false);
@@ -71,7 +77,7 @@ export default function Toolbar(): JSX.Element {
 
   const isRunning = running || busy;
 
-  /** 当前选中节点的中文显示名（用户别名 > 工具块中文标题）。 */
+  /** 当前选中节点的显示名（用户别名 > tools 字典/注册表标题）。 */
   const selectedTitle = ((): string => {
     if (selectedNodeId === null) {
       return '';
@@ -187,7 +193,7 @@ export default function Toolbar(): JSX.Element {
     setRunning(true);
     // 显式登记本次运行的输入图像 id（R-03 overlay 坐标参考系），与引擎实参一致
     setRunningImageId(imageId);
-    toast(MESSAGES.GRAPH_NODE_RUNNING(selectedTitle || '节点'), 'info');
+    toast(MESSAGES.GRAPH_NODE_RUNNING(selectedTitle || t('pipeline.state.idle')), 'info');
     // R-10：运行开始时快照各节点代次；回调到达时比对，丢弃基于旧参数的结果
     const generationSnapshot = snapshotNodeGenerations(nodes);
     try {
@@ -196,7 +202,7 @@ export default function Toolbar(): JSX.Element {
           handleNodeState(nodeId, state, generationSnapshot);
         },
       });
-      toast(MESSAGES.GRAPH_NODE_DONE(selectedTitle || '节点'), 'success');
+      toast(MESSAGES.GRAPH_NODE_DONE(selectedTitle), 'success');
     } catch (error) {
       const appError = toAppError(error);
       if (appError.code === 'CANCELLED') {
@@ -261,13 +267,13 @@ export default function Toolbar(): JSX.Element {
           disabled={isRunning}
           onClick={() => void handleRunPipeline()}
         >
-          运行整条流水线
+          {t('pipeline.runAll')}
         </Button>
         <Tooltip
           title={
             selectedTitle === ''
               ? MESSAGES.GRAPH_SELECT_NODE_HINT
-              : `运行「${selectedTitle}」`
+              : t('pipeline.runNodeTooltip', { title: selectedTitle })
           }
         >
           <span>
@@ -278,7 +284,7 @@ export default function Toolbar(): JSX.Element {
               disabled={isRunning || selectedNodeId === null}
               onClick={() => void handleRunNode()}
             >
-              运行选中节点
+              {t('pipeline.runNode')}
             </Button>
           </span>
         </Tooltip>
@@ -290,7 +296,7 @@ export default function Toolbar(): JSX.Element {
           disabled={!isRunning}
           onClick={handleCancel}
         >
-          取消
+          {t('common.cancel')}
         </Button>
         <Button
           variant="text"
@@ -300,7 +306,7 @@ export default function Toolbar(): JSX.Element {
           disabled={isRunning || nodes.length === 0}
           onClick={() => void handleClear()}
         >
-          清空画布
+          {t('pipeline.clearCanvas')}
         </Button>
       </Stack>
 
@@ -309,10 +315,10 @@ export default function Toolbar(): JSX.Element {
       {/* 运行摘要 */}
       <Stack direction="row" spacing={1} alignItems="center">
         <Typography variant="caption" color="text.secondary">
-          节点 {nodes.length} 个
+          {t('common.nodesCount', { count: nodes.length })}
         </Typography>
         {doneCount > 0 && (
-          <Chip size="small" color="success" variant="outlined" label={`已完成 ${doneCount}`} />
+          <Chip size="small" color="success" variant="outlined" label={t('common.doneCount', { count: doneCount })} />
         )}
         {isRunning && (
           <Chip size="small" color="warning" variant="outlined" label={MESSAGES.PIPELINE_RUNNING} />
@@ -321,7 +327,7 @@ export default function Toolbar(): JSX.Element {
           <Chip
             size="small"
             variant="outlined"
-            label={STATUS_LABEL[states[selectedNodeId].status]}
+            label={t(STATUS_KEY[states[selectedNodeId].status])}
           />
         )}
       </Stack>

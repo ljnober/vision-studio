@@ -11,6 +11,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { blobUrl, releaseBlobUrl } from '@shared/utils/blobUrl';
 import { getImageBlob } from '@persistence';
 import { toAppError } from '@shared/errors';
+import { useTranslation } from '@shared/i18n';
+import { OVERLAY_LABEL_COLORS } from '@shared/theme/tokens';
 import { useAnnotateStore } from './useAnnotateStore';
 import {
   applyView,
@@ -35,7 +37,17 @@ import {
 } from './shapes/PolygonShape';
 
 /** 标注颜色哈希（label → 稳定颜色，与 Project.labels 无关的本地映射）。 */
-const LABEL_COLORS = ['#2456e6', '#d32f2f', '#2e7d32', '#ed6c02', '#7b4dd6', '#00838f'];
+// 类别配色迁移至 token 常量 OVERLAY_LABEL_COLORS（主题无关的数据可视化色）
+
+/**
+ * 标注画布视口底（Canvas2D fillStyle 与容器底色共用）：
+ * 双主题统一走 --vs-canvas-bg（01 §6.2 要点 8）。Canvas API 不解析 var()，
+ * 渲染时读 computed style 解析后的具体值；容器底色用 CSS 变量自动跟随主题。
+ */
+function canvasBgToken(): string {
+  const parsed = getComputedStyle(document.documentElement).getPropertyValue('--vs-canvas-bg').trim();
+  return parsed.length > 0 ? parsed : '#f4f6f9'; // 兜底值与 --vs-canvas-bg light 一致
+}
 
 /** label → 颜色（按字符码哈希取色，稳定可复现）。 */
 export function labelColor(label: string): string {
@@ -43,7 +55,7 @@ export function labelColor(label: string): string {
   for (let i = 0; i < label.length; i++) {
     hash = (hash * 31 + label.charCodeAt(i)) >>> 0;
   }
-  return LABEL_COLORS[hash % LABEL_COLORS.length];
+  return OVERLAY_LABEL_COLORS[hash % OVERLAY_LABEL_COLORS.length];
 }
 
 /** 交互模式（画布本地状态机）。 */
@@ -70,6 +82,7 @@ export default function AnnotateCanvas(): JSX.Element {
   const [cursorImage, setCursorImage] = useState<{ x: number; y: number } | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [spaceDown, setSpaceDown] = useState(false);
+  const { t } = useTranslation();
 
   /* —— store 订阅（useShallow 减少重渲染） —— */
   const { imageId, projectId, annotations, draft, tool, selectedId, imageIds, hoveredId } =
@@ -128,7 +141,7 @@ export default function AnnotateCanvas(): JSX.Element {
         };
         img.onerror = () => {
           releaseBlobUrl(localUrl);
-          reportUiError('图像解码失败，无法标注');
+          reportUiError(t('annotate.decodeFailed'));
         };
         img.src = localUrl;
       } catch (error) {
@@ -141,7 +154,7 @@ export default function AnnotateCanvas(): JSX.Element {
         releaseBlobUrl(localUrl);
       }
     };
-  }, [imageId]);
+  }, [imageId, t]);
 
   /** 统一错误 toast（组件内不拼文案，错误消息经参数传入）。 */
   const toastError = useCallback((message: string) => {
@@ -168,8 +181,8 @@ export default function AnnotateCanvas(): JSX.Element {
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
-    // 画布底色
-    ctx.fillStyle = '#1e2430';
+    // 画布底色（token：--vs-canvas-bg，随主题切换）
+    ctx.fillStyle = canvasBgToken();
     ctx.fillRect(0, 0, cssW, cssH);
 
     const view = viewRef.current;
@@ -208,14 +221,14 @@ export default function AnnotateCanvas(): JSX.Element {
         });
       }
     } else {
-      // 无图占位提示
+      // 无图占位提示（t() 调用时刻解析当前语言；重绘时机已含 imageId/objectUrl 变化）
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = '#8a93a6';
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--vs-canvas-placeholder').trim() || '#8a93a6';
       ctx.font = '14px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('请先在「图像源」中选择一张图像', cssW / 2, cssH / 2);
+      ctx.fillText(t('images.noImageSelected'), cssW / 2, cssH / 2);
     }
-  }, [hoveredId, cursorImage]);
+  }, [hoveredId, cursorImage, t]);
 
   /** 渲染依赖：hover/光标/视图变化都要重绘。 */
   useEffect(() => {
@@ -463,7 +476,7 @@ export default function AnnotateCanvas(): JSX.Element {
         flex: 1,
         minWidth: 0,
         position: 'relative',
-        bgcolor: '#1e2430',
+        bgcolor: 'var(--vs-canvas-bg)',
         overflow: 'hidden',
       }}
     >

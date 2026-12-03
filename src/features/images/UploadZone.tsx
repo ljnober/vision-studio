@@ -1,9 +1,10 @@
 /**
- * UploadZone —— 上传区（T10）。
+ * UploadZone —— 上传区（T10；v1.2 i18n）。
  * 两个入口：FS Access 目录导入（Chromium 优先）与文件多选（input 降级/通用），
  * 均经 fsAccess.pickImages 收敛；选择结果交 useImageStore.uploadFiles。
  * 兼作拖拽落区（dragover/drop 的 DataTransfer.items 交 store 统一消费）。
  * 无内部业务状态；上传进度条由父级（ImagesPage）渲染。
+ * 「选择图像」为 e2e 冻结可访问名（zh 值不变）。
  */
 import { useCallback, useState } from 'react';
 import type { DragEvent } from 'react';
@@ -16,6 +17,7 @@ import { MESSAGES } from '@shared/constants/messages';
 import { toAppError } from '@shared/errors';
 import { useUiStore } from '@shared/stores/uiStore';
 import { useSettingsStore } from '@shared/stores/settingsStore';
+import { useTranslation } from '@shared/i18n';
 
 /** 是否提供「整文件夹导入」按钮（依赖 showDirectoryPicker）。 */
 const DIRECTORY_PICKER_AVAILABLE = isFsAccessAvailable();
@@ -28,6 +30,7 @@ export default function UploadZone(): JSX.Element {
   const uploadFiles = useImageStore((s) => s.uploadFiles);
   const toast = useUiStore((s) => s.toast);
   const [dragOver, setDragOver] = useState(false);
+  const { t } = useTranslation();
 
   /** 统一入口：未选项目先拦截，再交 store 批量导入。 */
   const handleFiles = useCallback(
@@ -85,9 +88,9 @@ export default function UploadZone(): JSX.Element {
         borderRadius: 2,
         borderStyle: 'dashed',
         borderWidth: 2,
-        borderColor: dragOver ? 'primary.main' : 'divider',
-        bgcolor: dragOver ? 'action.hover' : 'transparent',
-        transition: (t) => t.transitions.create(['border-color', 'background-color']),
+        borderColor: dragOver ? 'primary.main' : 'var(--vs-border-strong)',
+        bgcolor: dragOver ? 'var(--vs-bg-hover)' : 'transparent',
+        transition: (th) => th.transitions.create(['border-color', 'background-color']),
       }}
     >
       <Stack
@@ -107,11 +110,11 @@ export default function UploadZone(): JSX.Element {
         <path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z" />
       </MuiBox>
         <Typography variant="body1" color="text.secondary">
-          拖拽图像到此，或点击下方按钮选择（支持 JPG / PNG / BMP / WebP，单图 ≤ 50MB）
+          {t('images.dropHint')}
         </Typography>
         <Stack direction="row" spacing={1.5}>
           <Button variant="contained" startIcon={<CloudUploadOutlined />} onClick={() => void handlePickFiles()}>
-            选择图像
+            {t('images.pick')}
           </Button>
           {DIRECTORY_PICKER_AVAILABLE && (
             <Button
@@ -119,7 +122,7 @@ export default function UploadZone(): JSX.Element {
               startIcon={<DriveFolderUploadOutlined />}
               onClick={() => void handlePickDirectory()}
             >
-              导入整个文件夹
+              {t('images.pickDirectory')}
             </Button>
           )}
         </Stack>

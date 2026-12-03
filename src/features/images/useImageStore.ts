@@ -19,6 +19,7 @@ import { toAppError } from '@shared/errors';
 import type { ImageId, ProjectId } from '@shared/types';
 import type { ImageStore } from '@shared/contracts/stores';
 import { MESSAGES, msgImportItemFailed, msgImportSummary } from '@shared/constants/messages';
+import { t } from '@shared/i18n';
 import { useSettingsStore } from '@shared/stores/settingsStore';
 import { useUiStore } from '@shared/stores/uiStore';
 
@@ -139,10 +140,10 @@ export const useImageStore = create<ImageStore>()((set, get) => ({
   },
 
   removeImage: async (id) => {
-    // 删除经全局确认框二次确认（连带标注，文案共享知识收敛于 messages.ts）
+    // 删除经全局确认框二次确认（连带标注；按钮文案调用时刻解析当前语言）
     const confirmed = await useUiStore.getState().confirm({
       title: MESSAGES.CONFIRM_DELETE_IMAGE,
-      confirmText: '删除',
+      confirmText: t('common.delete'),
       destructive: true,
     });
     if (!confirmed) {

@@ -26,6 +26,7 @@ import AccountTreeOutlined from '@mui/icons-material/AccountTreeOutlined';
 import VisibilityOutlined from '@mui/icons-material/VisibilityOutlined';
 import { useShallow } from 'zustand/react/shallow';
 import { MESSAGES } from '@shared/constants/messages';
+import { useTranslation } from '@shared/i18n';
 import EmptyState from '@shared/components/EmptyState';
 import type { NodeId } from '@shared/types';
 import { usePipelineStore } from './usePipelineStore';
@@ -64,6 +65,8 @@ export default function PipelineWorkbench(): JSX.Element {
   const { nodes, selectedNodeId, states } = usePipelineStore(
     useShallow((s) => ({ nodes: s.nodes, selectedNodeId: s.selectedNodeId, states: s.states })),
   );
+  // 订阅 locale：nodeTitle 经 tools 字典解析，语言切换时预览条 alt 同步刷新
+  useTranslation();
 
   const [previewNodeId, setPreviewNodeId] = useState<NodeId | null>(null);
 
@@ -77,6 +80,7 @@ export default function PipelineWorkbench(): JSX.Element {
       }
     }
     return items;
+    // 语言切换 → 本组件整体重渲染（上方 useTranslation 订阅），nodeTitle 按新语言解析
   }, [nodes, states]);
 
   /** 订阅画布层的预览请求事件。 */
@@ -132,7 +136,7 @@ export default function PipelineWorkbench(): JSX.Element {
                 sx={{
                   p: 2.5,
                   maxWidth: 400,
-                  bgcolor: 'rgba(255,255,255,0.92)',
+                  bgcolor: 'var(--vs-bg-paper)',
                   textAlign: 'center',
                 }}
               >

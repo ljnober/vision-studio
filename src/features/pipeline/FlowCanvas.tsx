@@ -1,5 +1,5 @@
 /**
- * FlowCanvas —— React Flow 画布工作台（T09 画布层）。
+ * FlowCanvas —— React Flow 画布工作台（T09 画布层；v1.2 双主题化，01 §6）。
  *
  * 职责：把 pipelineStore 的领域图结构（PipelineNode / PipelineEdge）桥接为
  * React Flow 的节点与边，并把用户的画布交互回写 store。
@@ -12,10 +12,16 @@
  *   由 store 模块导出的辅助函数承载）；
  * - 工具块拖入：onDragOver/onDrop + screenToFlowPosition → store.addNode。
  *
+ * 双主题化（01 §3.3 两条引用路径 + §6 画布专项）：
+ * - Background/边/MiniMap nodeColor 为 SVG 属性位/JS 回调（不解析 var()）→
+ *   useTheme().palette.vs.* 取当前模式具体 hex；
+ * - Controls/MiniMap/Handle/选中边等 DOM 覆写 → sx 内 var(--vs-*)（随主题自动切换）。
+ *
  * 红线：组件零 IndexedDB 直触；不 import 任何引擎/执行器实现。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box } from '@mui/material';
+import { useTheme } from '@mui/material/styles';
 import {
   Background,
   Controls,
@@ -36,7 +42,7 @@ import type {
 import 'reactflow/dist/style.css';
 import { useShallow } from 'zustand/react/shallow';
 import { OUTPUT_PORT_ID } from '@shared/constants';
-import type { NodeId, NodeKind, NodeRunState, PipelineNode, Point2D } from '@shared/types';
+import type { NodeId, NodeKind, NodeRunState, NodeRunStatus, PipelineNode, Point2D } from '@shared/types';
 import { nodeTypes } from './NodeCard';
 import type { NodeCardData } from './NodeCard';
 import { selectPipelineNode, updatePipelineViewport, usePipelineStore } from './usePipelineStore';
@@ -177,6 +183,9 @@ function FlowCanvasInner(): JSX.Element {
   const removeEdge = usePipelineStore((s) => s.removeEdge);
   const connect = usePipelineStore((s) => s.connect);
   const addNode = usePipelineStore((s) => s.addNode);
+  // SVG 属性位/JS 回调专用路径：取当前模式具体 hex（不解析 var()，01 §3.3）
+  const theme = useTheme();
+  const vs = theme.palette.vs;
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<ReactFlowInstance | null>(null);
@@ -232,7 +241,7 @@ function FlowCanvasInner(): JSX.Element {
     instance.setViewport(viewport);
   }, [viewport]);
 
-  /** 领域边 → React Flow 边。 */
+  /** 领域边 → React Flow 边（默认样式取 palette.vs.edge，选中态由 CSS 兜底 + selected 覆写）。 */
   const flowEdges: RFEdge[] = useMemo(
     () =>
       storeEdges.map((edge) => ({
@@ -391,27 +400,23 @@ function FlowCanvasInner(): JSX.Element {
     };
   }, [addNode]);
 
-  /** MiniMap 节点配色：按运行状态取色。 */
-  const nodeColor = useCallback((node: RFNode): string => {
-    const data = node.data as NodeCardData | undefined;
-    const status = data?.runState?.status ?? 'idle';
-    switch (status) {
-      case 'running':
-        return '#0288d1';
-      case 'ok':
-        return '#2e7d32';
-      case 'error':
-        return '#d32f2f';
-      case 'cancelled':
-        return '#ed6c02';
-      default:
-        return '#b1b1b7';
-    }
-  }, []);
+  /**
+   * MiniMap 节点配色：按运行状态取 palette.vs.minimapNode（双主题各 5 值，01 §2.4）。
+   * nodeColor 是 JS 回调（SVG fill 不解析 var()），必须传具体 hex。
+   */
+  const nodeColor = useCallback(
+    (node: RFNode): string => {
+      const data = node.data as NodeCardData | undefined;
+      const status: NodeRunStatus = data?.runState?.status ?? 'idle';
+      return vs.minimapNode[status];
+    },
+    [vs],
+  );
 
   return (
     <Box
       ref={wrapperRef}
+      className="vs-flow-theme"
       sx={{ position: 'relative', width: '100%', height: '100%', minHeight: 0 }}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
@@ -430,9 +435,61 @@ function FlowCanvasInner(): JSX.Element {
         maxZoom={2.5}
         deleteKeyCode={['Backspace', 'Delete']}
         proOptions={{ hideAttribution: true }}
-        defaultEdgeOptions={{ style: { stroke: '#8b93a7', strokeWidth: 1.6 } }}
+        defaultEdgeOptions={{ style: { stroke: vs.edge, strokeWidth: 1.6 } }}
       >
-        <Background gap={18} size={1} color="#d5dae3" />
+        {/* 画布容器底色 + React Flow 控件主题化（01 §6.2 要点 4/5/6）：
+            DOM 覆写走 var(--vs-*)，随 data-vs-theme 自动切换，无需重渲染。 */}
+        <Box
+          component="style"
+          sx={{
+            display: 'block',
+          }}
+        >
+          {`
+            .vs-flow-theme { background: var(--vs-canvas-bg); }
+            .vs-flow-theme .react-flow__edge-path { stroke: var(--vs-edge); }
+            .vs-flow-theme .react-flow__edge.selected .react-flow__edge-path {
+              stroke: var(--vs-edge-selected);
+              stroke-width: 2;
+            }
+            .vs-flow-theme .react-flow__connection-path {
+              stroke: var(--vs-edge-selected);
+              stroke-width: 2;
+            }
+            .vs-flow-theme .react-flow__handle {
+              width: 10px;
+              height: 10px;
+              background: var(--vs-handle-bg);
+              border-color: var(--vs-handle-border);
+              border-width: 2px;
+            }
+            .vs-flow-theme .react-flow__handle.connectablestart:hover,
+            .vs-flow-theme .react-flow__handle.connectableend:hover {
+              border-color: var(--vs-edge-selected);
+            }
+            .vs-flow-theme .react-flow__controls {
+              border-radius: 8px;
+              overflow: hidden;
+              box-shadow: var(--vs-shadow-2);
+            }
+            .vs-flow-theme .react-flow__controls-button {
+              background: var(--vs-controls-bg);
+              border-color: var(--vs-controls-border);
+              color: var(--vs-controls-icon);
+              border-radius: 0;
+              border-bottom: 1px solid var(--vs-controls-border);
+            }
+            .vs-flow-theme .react-flow__controls-button svg { fill: currentColor; }
+            .vs-flow-theme .react-flow__controls-button:hover { background: var(--vs-bg-hover); }
+            .vs-flow-theme .react-flow__minimap {
+              border-radius: 8px;
+              border: 1px solid var(--vs-divider);
+              background-color: var(--vs-minimap-bg);
+            }
+            .vs-flow-theme .react-flow__minimap-mask { fill: var(--vs-minimap-mask); }
+          `}
+        </Box>
+        <Background gap={18} size={1} color={vs.canvasGrid} />
         <Controls showInteractive={false} />
         <MiniMap pannable zoomable nodeColor={nodeColor} nodeStrokeWidth={2} />
       </ReactFlow>

@@ -17,6 +17,14 @@
  * 其余接口成员一字未改；其他契约文件（types/constants/executor/engine/
  * workerProtocol/persistence）保持冻结不变。
  * ─────────────────────────────────────────────────────────────────────────
+ * ── 契约版本 v1.2（i18n/双主题增补，主理人批准，02-ux-i18n-spec.md §2.5）─────
+ * 本文件整体冻结，仅 SettingsStore 做了**纯增补**（只加不改）：
+ * 1) 【新增】SettingsStore.locale / themeMode（数据字段，persist 到 localStorage v2）
+ * 2) 【新增】SettingsStore.setLocale / setThemeMode（action）
+ * 理由：界面语言与主题模式是用户偏好，归属 settingsStore 持久化（U2：偏好持久）；
+ * 类型自 @shared/i18n/types 引入（仅类型，编译期擦除，无运行时环）。
+ * 其余接口成员一字未改。
+ * ─────────────────────────────────────────────────────────────────────────
  */
 import type {
   Annotation,
@@ -39,6 +47,7 @@ import type {
   ProjectId,
   RectShape,
 } from '../types';
+import type { Locale, ThemeMode } from '@shared/i18n/types';
 
 /* ---------- features/projects/useProjectStore.ts ---------- */
 
@@ -201,9 +210,17 @@ export interface SettingsStore {
   preferWebGPU: boolean;
   /** 上次使用的标注类别 */
   lastLabel: string;
+  /** 界面语言（v1.2 新增）。缺省 'zh-CN'。 */
+  locale: Locale;
+  /** 主题模式（v1.2 新增）。缺省 'light'；'system' 类型保留，UI 本期不暴露。 */
+  themeMode: ThemeMode;
   setLastProject(id: ProjectId | null): void;
   setPreferWebGPU(v: boolean): void;
   setLastLabel(l: string): void;
+  /** 切换界面语言（v1.2 新增）。 */
+  setLocale(l: Locale): void;
+  /** 切换主题模式（v1.2 新增）。 */
+  setThemeMode(m: ThemeMode): void;
 }
 
 /** AppError 再导出（store 实现侧统一从本契约引用错误类型）。 */

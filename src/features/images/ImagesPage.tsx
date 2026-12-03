@@ -1,5 +1,5 @@
 /**
- * ImagesPage —— 图像源管理页（T10，替换 T02 占位）。
+ * ImagesPage —— 图像源管理页（T10，替换 T02 占位；v1.2 i18n）。
  * 组成：UploadZone（上传入口）→ 上传进度条 → ThumbGrid（分页渐进网格）→ Lightbox（大图预览删除）。
  * 挂载即按当前项目载入列表；未选项目给引导空态。
  * 本页是唯一组装层：IndexedDB 全部经 useImageStore，本文件不 import @persistence。
@@ -9,7 +9,7 @@ import { Box, LinearProgress, Paper, Typography } from '@mui/material';
 import PhotoLibraryOutlined from '@mui/icons-material/PhotoLibraryOutlined';
 import EmptyState from '@shared/components/EmptyState';
 import type { ImageId } from '@shared/types';
-import { MESSAGES } from '@shared/constants/messages';
+import { useTranslation } from '@shared/i18n';
 import { useSettingsStore } from '@shared/stores/settingsStore';
 import UploadZone from './UploadZone';
 import ThumbGrid from './ThumbGrid';
@@ -29,6 +29,7 @@ export default function ImagesPage(): JSX.Element {
   const selectImage = useImageStore((s) => s.selectImage);
   const removeImage = useImageStore((s) => s.removeImage);
   const lastProjectId = useSettingsStore((s) => s.lastProjectId);
+  const { t } = useTranslation();
 
   // 灯箱开关：选中非空即开（与网格选中态共享，从网格点开/关闭后保留选中）
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -86,8 +87,8 @@ export default function ImagesPage(): JSX.Element {
         <Paper variant="outlined" sx={{ borderRadius: 2 }}>
           <EmptyState
             icon={PhotoLibraryOutlined}
-            title="图像源"
-            description={MESSAGES.PROJECT_NOT_SELECTED}
+            title={t('images.pageTitle')}
+            description={t('projects.notSelected')}
           />
         </Paper>
       </Box>
@@ -105,8 +106,8 @@ export default function ImagesPage(): JSX.Element {
               value={upload.total === 0 ? 0 : (upload.done / upload.total) * 100}
             />
             <Typography variant="caption" color="text.secondary">
-              导入进度 {upload.done}/{upload.total}
-              {upload.failed > 0 ? `（失败 ${upload.failed}）` : ''}
+              {t('images.uploadProgress', { done: upload.done, total: upload.total })}
+              {upload.failed > 0 ? t('images.uploadFailedCount', { count: upload.failed }) : ''}
             </Typography>
           </Box>
         )}
@@ -114,8 +115,8 @@ export default function ImagesPage(): JSX.Element {
           <Paper variant="outlined" sx={{ borderRadius: 2 }}>
             <EmptyState
               icon={PhotoLibraryOutlined}
-              title="暂无图像"
-              description="上传第一张图像开始工作；图像将在浏览器本地保存，不会上传服务器。"
+              title={t('images.emptyTitle')}
+              description={t('images.emptyHint')}
             />
           </Paper>
         ) : (

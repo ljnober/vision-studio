@@ -1,5 +1,5 @@
 /**
- * ToolPalette —— 左侧工具块面板（T09 画布层）。
+ * ToolPalette —— 左侧工具块面板（T09 画布层；v1.2 i18n + token 化）。
  *
  * 职责：按分类展示全部已注册工具块，并提供两种添加方式。
  * - 零硬编码：工具清单来自 `listTools()`（@domain/tools 注册表，import 该 barrel 即完成注册），
@@ -7,6 +7,9 @@
  * - 拖拽添加：拖拽项 dataTransfer 写入私有 MIME（NODE_KIND_MIME），
  *   画布 onDrop 按 `screenToFlowPosition` 换算落点后调 store.addNode；
  * - 点击添加：无画布实例时（画布未挂载）回退到 store.addNode 的默认落点。
+ *
+ * i18n（02 §2.8 平行字典）：工具名/描述经 useToolText 解析 tools.{kind}.name/desc，
+ * 缺失回退 schema 原中文；分组标题走 tools.category.*。
  *
  * 红线：组件零 IndexedDB 直触；新增节点统一经 usePipelineStore.addNode。
  */
@@ -16,22 +19,23 @@ import AddOutlined from '@mui/icons-material/AddOutlined';
 // 引入 domain/tools barrel 即完成 8 个工具块注册（模块加载副作用），listTools 才有内容。
 import { listTools } from '@domain/tools';
 import type { ToolMeta } from '@shared/contracts/executor';
+import { useTranslation, useToolText } from '@shared/i18n';
 import { NODE_KIND_MIME, getCanvasBridge } from './FlowCanvas';
 import { usePipelineStore } from './usePipelineStore';
 
 /** 分类展示配置（顺序即展示顺序）。 */
 const CATEGORY_ORDER: readonly ToolMeta['category'][] = ['traditional', 'dl'];
 
-/** 分类中文标题。 */
-const CATEGORY_LABEL: Record<ToolMeta['category'], string> = {
-  traditional: '传统算法',
-  dl: '深度学习',
+/** 分类 → 字典 key 映射。 */
+const CATEGORY_KEY: Record<ToolMeta['category'], 'tools.category.traditional' | 'tools.category.dl'> = {
+  traditional: 'tools.category.traditional',
+  dl: 'tools.category.dl',
 };
 
-/** 分类说明文案。 */
-const CATEGORY_HINT: Record<ToolMeta['category'], string> = {
-  traditional: '基于 OpenCV 的经典图像处理工具块',
-  dl: '基于 ONNX Runtime 的深度学习推理工具块',
+/** 分类说明 → 字典 key 映射。 */
+const CATEGORY_HINT_KEY: Record<ToolMeta['category'], 'tools.categoryHint.traditional' | 'tools.categoryHint.dl'> = {
+  traditional: 'tools.categoryHint.traditional',
+  dl: 'tools.categoryHint.dl',
 };
 
 /** 兜底落点的阶梯步长（px）：画布不可用时连续添加，避免节点全部重叠。 */
@@ -62,6 +66,10 @@ const CLICK_SUPPRESS_WINDOW_MS = 400;
 /** 工具块条目（可拖拽 + 可点击）。 */
 function ToolItem({ meta }: { meta: ToolMeta }): JSX.Element {
   const addNode = usePipelineStore((s) => s.addNode);
+  const toolText = useToolText();
+  // 平行字典解析：缺失回退 schema 原中文（e2e zh 值与 schema 一致）
+  const title = toolText(meta.kind, 'name', meta.title);
+  const description = toolText(meta.kind, 'desc', meta.description);
 
   /** 点击添加：优先落在画布可视中心；画布未挂载时回退到递增阶梯落点。 */
   const handleClick = (): void => {
@@ -78,7 +86,7 @@ function ToolItem({ meta }: { meta: ToolMeta }): JSX.Element {
   };
 
   return (
-    <Tooltip title={meta.description} placement="right">
+    <Tooltip title={description} placement="right">
       <Box
         draggable
         onDragStart={(event) => {
@@ -99,14 +107,14 @@ function ToolItem({ meta }: { meta: ToolMeta }): JSX.Element {
           transition: 'border-color 120ms ease, background-color 120ms ease',
           '&:hover': {
             borderColor: 'primary.main',
-            bgcolor: 'rgba(36,86,230,0.05)',
+            bgcolor: 'var(--vs-bg-selected)',
           },
           '&:active': { cursor: 'grabbing' },
         }}
       >
         <Stack direction="row" spacing={0.5} alignItems="center">
           <Typography variant="subtitle2" noWrap sx={{ flex: 1, minWidth: 0 }}>
-            {meta.title}
+            {title}
           </Typography>
           <AddOutlined sx={{ fontSize: 14, color: 'text.disabled' }} />
         </Stack>
@@ -115,7 +123,7 @@ function ToolItem({ meta }: { meta: ToolMeta }): JSX.Element {
           color="text.secondary"
           sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
         >
-          {meta.description}
+          {description}
         </Typography>
       </Box>
     </Tooltip>
@@ -128,6 +136,7 @@ function ToolItem({ meta }: { meta: ToolMeta }): JSX.Element {
  */
 export default function ToolPalette(): JSX.Element {
   const tools = useMemo(() => listTools(), []);
+  const { t } = useTranslation();
 
   /** 按分类分组（保持 CATEGORY_ORDER 指定的分类顺序）。 */
   const groups = useMemo(() => {
@@ -157,27 +166,27 @@ export default function ToolPalette(): JSX.Element {
     >
       <Box sx={{ p: 1.5 }}>
         <Typography variant="subtitle2" sx={{ mb: 0.25 }}>
-          工具块
+          {t('pipeline.paletteTitle')}
         </Typography>
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-          拖拽到画布，或点击添加到画布中央
+          {t('pipeline.paletteHint')}
         </Typography>
       </Box>
 
       {groups.length === 0 ? (
         <Box sx={{ p: 1.5 }}>
           <Typography variant="caption" color="text.disabled">
-            暂无可用工具块
+            {t('pipeline.paletteEmpty')}
           </Typography>
         </Box>
       ) : (
         groups.map((group) => (
           <Box key={group.category} sx={{ p: 1.5 }}>
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
-              {CATEGORY_LABEL[group.category]}
+              {t(CATEGORY_KEY[group.category])}
             </Typography>
             <Typography variant="caption" color="text.disabled" sx={{ display: 'block', mb: 1 }}>
-              {CATEGORY_HINT[group.category]}
+              {t(CATEGORY_HINT_KEY[group.category])}
             </Typography>
             <Stack spacing={0.75}>
               {group.items.map((meta) => (
@@ -189,7 +198,7 @@ export default function ToolPalette(): JSX.Element {
       )}
 
       <Box sx={{ p: 1.5 }}>
-        <Chip size="small" variant="outlined" label={`共 ${tools.length} 个工具块`} />
+        <Chip size="small" variant="outlined" label={t('common.totalTools', { count: tools.length })} />
       </Box>
     </Stack>
   );

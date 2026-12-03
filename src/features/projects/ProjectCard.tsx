@@ -1,7 +1,8 @@
 /**
- * ProjectCard —— 项目卡片（T12）。
+ * ProjectCard —— 项目卡片（T12；v1.2 i18n）。
  * 展示：名称、四项统计（图像/节点/标注/模型）、updatedAt；操作：选中进入、重命名、删除。
- * 删除走 uiStore.confirm 二次确认（级联文案收敛 messages.ts）。
+ * 删除走 uiStore.confirm 二次确认（级联文案经 MESSAGES 薄包装实时解析）。
+ * 卡片 hover 提升按 01 §5.3（translateY(-2px) + shadow-1→2 + 边框加深，150ms）。
  */
 import { useState } from 'react';
 import {
@@ -22,6 +23,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { formatDateTime } from '@shared/utils/format';
 import { MESSAGES } from '@shared/constants/messages';
 import { useUiStore } from '@shared/stores/uiStore';
+import { useTranslation } from '@shared/i18n';
 import type { Project } from '@shared/types';
 import { useProjectStore } from './useProjectStore';
 
@@ -29,16 +31,6 @@ export interface ProjectCardProps {
   project: Project;
   /** 是否为当前项目（高亮 + 禁止重复 select） */
   current: boolean;
-}
-
-/** 统计 Chip 定义（中文标签 + 取值器）。 */
-function statChips(project: Project): { label: string; value: number }[] {
-  return [
-    { label: '图像', value: project.stats.imageCount },
-    { label: '节点', value: project.stats.nodeCount },
-    { label: '标注', value: project.stats.annotationCount },
-    { label: '模型', value: project.stats.modelCount },
-  ];
 }
 
 export default function ProjectCard({ project, current }: ProjectCardProps): JSX.Element {
@@ -52,12 +44,21 @@ export default function ProjectCard({ project, current }: ProjectCardProps): JSX
     })),
   );
   const confirm = useUiStore((s) => s.confirm);
+  const { t } = useTranslation();
 
-  /** 删除二次确认（级联删除文案冻结于 messages.ts）。 */
+  /** 统计 Chip 定义（label 为字典 key + 取值器）。 */
+  const statChips = [
+    { labelKey: 'projects.statImages' as const, value: project.stats.imageCount },
+    { labelKey: 'projects.statNodes' as const, value: project.stats.nodeCount },
+    { labelKey: 'projects.statAnnotations' as const, value: project.stats.annotationCount },
+    { labelKey: 'projects.statModels' as const, value: project.stats.modelCount },
+  ];
+
+  /** 删除二次确认（级联删除文案实时解析当前语言）。 */
   const handleDelete = async (): Promise<void> => {
     const ok = await confirm({
       title: MESSAGES.CONFIRM_DELETE_PROJECT(project.name),
-      confirmText: '删除',
+      confirmText: t('common.delete'),
       destructive: true,
     });
     if (ok) {
@@ -69,7 +70,7 @@ export default function ProjectCard({ project, current }: ProjectCardProps): JSX
   const submitRename = (): void => {
     const trimmed = draftName.trim();
     if (trimmed.length === 0) {
-      useUiStore.getState().toast('项目名称不能为空', 'warning');
+      useUiStore.getState().toast(t('projects.nameEmpty'), 'warning');
       return;
     }
     if (trimmed !== project.name) {
@@ -82,9 +83,17 @@ export default function ProjectCard({ project, current }: ProjectCardProps): JSX
     <Card
       variant="outlined"
       sx={{
-        borderRadius: 2,
-        borderColor: current ? 'primary.main' : 'divider',
-        boxShadow: current ? 2 : 0,
+        borderRadius: 2, // lg(12px) ProjectCard（01 §4.1）
+        borderColor: current ? 'primary.main' : 'var(--vs-divider)',
+        boxShadow: current ? 'var(--vs-shadow-2)' : 'var(--vs-shadow-1)',
+        /* hover 提升（01 §5.3）：150ms cubic-bezier，禁用 scale */
+        transition:
+          'transform 150ms cubic-bezier(0.2, 0, 0, 1), box-shadow 150ms, border-color 150ms',
+        '&:hover': {
+          transform: 'translateY(-2px)',
+          boxShadow: 'var(--vs-shadow-2)',
+          borderColor: 'var(--vs-border-strong)',
+        },
       }}
     >
       <CardActionArea
@@ -122,7 +131,7 @@ export default function ProjectCard({ project, current }: ProjectCardProps): JSX
                   borderRadius: 1,
                   width: '100%',
                   outline: 'none',
-                  bgcolor: 'background.paper',
+                  bgcolor: 'background.elevated',
                   color: 'text.primary',
                   fontFamily: 'inherit',
                 }}
@@ -132,23 +141,35 @@ export default function ProjectCard({ project, current }: ProjectCardProps): JSX
                 {project.name}
               </Typography>
             )}
-            {current && <Chip size="small" color="primary" label="当前" />}
+            {current && (
+              <Chip
+                size="small"
+                label={t('projects.currentBadge')}
+                sx={{
+                  height: 24,
+                  borderRadius: 999,
+                  bgcolor: 'var(--vs-bg-selected)',
+                  color: 'primary.main',
+                  fontSize: 12,
+                }}
+              />
+            )}
           </Stack>
 
           <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
-            {statChips(project).map(({ label, value }) => (
+            {statChips.map(({ labelKey, value }) => (
               <Chip
-                key={label}
+                key={labelKey}
                 size="small"
                 variant="outlined"
-                label={`${label} ${value}`}
-                sx={{ color: 'text.secondary' }}
+                label={`${t(labelKey)} ${value}`}
+                sx={{ color: 'text.secondary', borderColor: 'var(--vs-border-strong)' }}
               />
             ))}
           </Stack>
 
           <Typography variant="caption" color="text.disabled">
-            更新于 {formatDateTime(project.updatedAt)}
+            {t('projects.updatedAt', { time: formatDateTime(project.updatedAt) })}
           </Typography>
         </Stack>
       </CardActionArea>
@@ -162,12 +183,12 @@ export default function ProjectCard({ project, current }: ProjectCardProps): JSX
       >
         {renaming ? (
           <>
-            <Tooltip title="确认重命名">
+            <Tooltip title={t('projects.renameConfirm')}>
               <IconButton size="small" color="primary" onClick={submitRename}>
                 <CheckOutlined fontSize="small" />
               </IconButton>
             </Tooltip>
-            <Tooltip title="取消">
+            <Tooltip title={t('common.cancel')}>
               <IconButton
                 size="small"
                 onClick={() => {
@@ -181,10 +202,10 @@ export default function ProjectCard({ project, current }: ProjectCardProps): JSX
           </>
         ) : (
           <>
-            <Tooltip title="重命名">
+            <Tooltip title={t('common.rename')}>
               <IconButton
                 size="small"
-                aria-label={`重命名项目 ${project.name}`}
+                aria-label={t('projects.renameAria', { name: project.name })}
                 onClick={() => {
                   setDraftName(project.name);
                   setRenaming(true);
@@ -193,11 +214,11 @@ export default function ProjectCard({ project, current }: ProjectCardProps): JSX
                 <EditOutlined fontSize="small" />
               </IconButton>
             </Tooltip>
-            <Tooltip title="删除项目">
+            <Tooltip title={t('projects.deleteTooltip')}>
               <IconButton
                 size="small"
                 color="error"
-                aria-label={`删除项目 ${project.name}`}
+                aria-label={t('projects.deleteAria', { name: project.name })}
                 onClick={() => void handleDelete()}
               >
                 <DeleteOutlineOutlined fontSize="small" />

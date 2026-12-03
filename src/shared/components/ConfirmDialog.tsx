@@ -11,16 +11,15 @@ import {
   DialogContentText,
   DialogTitle,
 } from '@mui/material';
+import { useTranslation } from '@shared/i18n';
 import { settleConfirm, useUiStore } from '@shared/stores/uiStore';
 
-/** 确认/取消按钮的固定中文文案。 */
-const CONFIRM_LABEL = '确定';
-const CANCEL_LABEL = '取消';
 /** 破坏性操作确认按钮颜色。 */
 const DESTRUCTIVE_COLOR = 'error' as const;
 
 export default function ConfirmDialog(): JSX.Element | null {
   const confirmState = useUiStore((s) => s.confirmState);
+  const { t } = useTranslation();
 
   if (confirmState === null) {
     return null;
@@ -42,14 +41,14 @@ export default function ConfirmDialog(): JSX.Element | null {
         </DialogContent>
       )}
       <DialogActions>
-        <Button onClick={() => settleConfirm(false)}>{CANCEL_LABEL}</Button>
+        <Button onClick={() => settleConfirm(false)}>{t('common.cancel')}</Button>
         <Button
           onClick={() => settleConfirm(true)}
           color={confirmState.destructive ? DESTRUCTIVE_COLOR : 'primary'}
           variant="contained"
           autoFocus
         >
-          {confirmState.confirmText ?? CONFIRM_LABEL}
+          {confirmState.confirmText ?? t('common.confirm')}
         </Button>
       </DialogActions>
     </Dialog>

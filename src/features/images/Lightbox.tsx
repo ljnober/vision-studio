@@ -1,8 +1,9 @@
 /**
- * Lightbox —— 大图预览对话框（T10）。
+ * Lightbox —— 大图预览对话框（T10；v1.2 i18n + 暗色适配）。
  * Dialog 全屏态展示选中图像原图 objectURL（卸载/换图 revoke，防 Blob 泄漏），
  * 底部元信息条 + 删除按钮（走 store.removeImage，内含 uiStore.confirm 二次确认），
  * 相邻图前后切换（无环：到头禁用）。
+ * 灯箱底为观图区（非界面表面）：双主题固定深底（01 §6.8 图像不随主题变色的同一逻辑）。
  */
 import { useEffect, useState } from 'react';
 import {
@@ -22,6 +23,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { formatBytes } from '@shared/utils/format';
 import type { ImageAssetMeta, ImageId } from '@shared/types';
 import { useImageStore } from './useImageStore';
+import { useTranslation } from '@shared/i18n';
 
 export interface LightboxProps {
   /** 展示的图像元数据 */
@@ -39,8 +41,8 @@ export interface LightboxProps {
   hasNext: boolean;
 }
 
-/** 删除按钮固定文案。 */
-const DELETE_LABEL = '删除';
+/** 观图区悬浮按钮底（半透明黑罩，明暗主题通用：保证任意图像上可读）。 */
+const FLOAT_ON_IMAGE_BG = 'rgba(0,0,0,0.4)';
 
 /**
  * Lightbox：原图 URL 惰性加载，仅在 open 且 image 就绪时请求。
@@ -57,6 +59,7 @@ export default function Lightbox({
 }: LightboxProps): JSX.Element {
   const loadOriginalUrl = useImageStore((s) => s.loadOriginalUrl);
   const [url, setUrl] = useState<string | null>(null);
+  const { t } = useTranslation();
 
   useEffect(() => {
     if (!open || image === null) {
@@ -93,7 +96,7 @@ export default function Lightbox({
         sx={{
           position: 'relative',
           p: 1,
-          bgcolor: 'grey.900',
+          bgcolor: 'var(--vs-viewer-bg)', // 观图区固定深底（token，主题无关）
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -104,24 +107,24 @@ export default function Lightbox({
         <IconButton
           onClick={() => onNavigate(-1)}
           disabled={!hasPrev}
-          sx={{ position: 'absolute', left: 8, top: '50%', color: '#fff', bgcolor: 'rgba(0,0,0,0.4)' }}
-          aria-label="上一张"
+          sx={{ position: 'absolute', left: 8, top: '50%', color: '#fff', bgcolor: FLOAT_ON_IMAGE_BG }}
+          aria-label={t('images.prev')}
         >
           <ChevronLeftIcon />
         </IconButton>
         <IconButton
           onClick={() => onNavigate(1)}
           disabled={!hasNext}
-          sx={{ position: 'absolute', right: 8, top: '50%', color: '#fff', bgcolor: 'rgba(0,0,0,0.4)' }}
-          aria-label="下一张"
+          sx={{ position: 'absolute', right: 8, top: '50%', color: '#fff', bgcolor: FLOAT_ON_IMAGE_BG }}
+          aria-label={t('images.next')}
         >
           <ChevronRightIcon />
         </IconButton>
         {/* 右上角关闭 */}
         <IconButton
           onClick={onClose}
-          sx={{ position: 'absolute', right: 8, top: 8, color: '#fff', bgcolor: 'rgba(0,0,0,0.4)' }}
-          aria-label="关闭"
+          sx={{ position: 'absolute', right: 8, top: 8, color: '#fff', bgcolor: FLOAT_ON_IMAGE_BG }}
+          aria-label={t('common.close')}
         >
           <CloseIcon />
         </IconButton>
@@ -134,8 +137,8 @@ export default function Lightbox({
             sx={{ maxWidth: '100%', maxHeight: '72vh', objectFit: 'contain' }}
           />
         ) : (
-          <Typography variant="body2" color="grey.500">
-            加载中…
+          <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.62)' }}>
+            {t('images.loading')}
           </Typography>
         )}
       </DialogContent>
@@ -161,7 +164,7 @@ export default function Lightbox({
           startIcon={<DeleteOutlineIcon />}
           onClick={() => image !== null && onDelete(image.id)}
         >
-          {DELETE_LABEL}
+          {t('common.delete')}
         </Button>
       </Stack>
     </Dialog>

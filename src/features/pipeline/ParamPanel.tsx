@@ -1,5 +1,5 @@
 /**
- * ParamPanel —— 节点参数面板（T09 面板层）。
+ * ParamPanel —— 节点参数面板（T09 面板层；v1.2 i18n 平行字典）。
  *
  * 设计红线：**完全由 ParamSchema 驱动，零硬编码**。
  * - 字段来源：`getTool(node.kind).paramSchema`（@domain/tools 注册表）；
@@ -10,6 +10,10 @@
  *   不进入 params（与 createDefaultParams 跳过 default===null 的约定一致）；
  * - 模型下拉数据源：`listModels(currentProjectId)`（@persistence 公开 API，
  *   本仓库暂无 model store，故走持久层 barrel）。
+ *
+ * i18n（02 §2.7 平行字典）：字段 label/help 与 select 选项 label 经 toolText
+ * 按 `tools.{kind}.params.{key}.label|help|options.{value}` 解析，
+ * 缺失回退 schema 原中文；面板整体文案（参数/空态/上传等）走 useTranslation。
  *
  * 组件零 IndexedDB 直触：除上述模型列表读取外，状态一律经 usePipelineStore。
  */
@@ -41,6 +45,7 @@ import { MODEL_EXTENSION } from '@shared/constants';
 import { MESSAGES } from '@shared/constants/messages';
 import { toAppError } from '@shared/errors';
 import { useUiStore } from '@shared/stores/uiStore';
+import { toolText, useTranslation } from '@shared/i18n';
 import type { ParamField } from '@shared/contracts/executor';
 import type { ModelMeta, NodeParams, ParamValue, PipelineNode } from '@shared/types';
 import { usePipelineStore } from './usePipelineStore';
@@ -120,33 +125,40 @@ function normalizeLabel(text: string): string {
   return trimmed.length > LABEL_MAX_LENGTH ? trimmed.slice(0, LABEL_MAX_LENGTH) : trimmed;
 }
 
-/** 字段帮助文案（缺省不渲染）。 */
-function HelpText({ field }: { field: ParamField }): JSX.Element | null {
-  if (field.help === undefined || field.help.length === 0) {
+/**
+ * 字段帮助文案（缺省不渲染）。
+ * help 走平行字典解析（缺失回退 schema 原文）；解析后为空不渲染该行。
+ */
+function HelpText({ kind, field }: { kind: string; field: ParamField }): JSX.Element | null {
+  const raw = field.help ?? '';
+  const help = raw.length > 0 ? toolText(kind, `params.${field.key}.help`, raw) : '';
+  if (help.length === 0) {
     return null;
   }
   return (
     <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
-      {field.help}
+      {help}
     </Typography>
   );
 }
 
 /** 字段外层容器（标签 + 控件 + 说明）。 */
 function FieldShell({
+  kind,
   field,
   children,
 }: {
+  kind: string;
   field: ParamField;
   children: ReactNode;
 }): JSX.Element {
   return (
     <Box sx={{ mb: 2 }}>
       <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
-        {field.label}
+        {toolText(kind, `params.${field.key}.label`, field.label)}
       </Typography>
       {children}
-      <HelpText field={field} />
+      <HelpText kind={kind} field={field} />
     </Box>
   );
 }
@@ -162,6 +174,7 @@ function LabelsEditor({
   value: string[];
   onChange: (next: string[]) => void;
 }): JSX.Element {
+  const { t } = useTranslation();
   // 稳定行 id：与数组下标解耦。删除/空项移除时同步移除对应 id，
   // 其余行沿用原 id，避免 React 复用错行输入框导致串值/失焦。
   const rowIdsRef = useRef<number[]>([]);
@@ -186,7 +199,7 @@ function LabelsEditor({
             size="small"
             fullWidth
             value={item}
-            placeholder={`类别 ${index + 1}`}
+            placeholder={t('pipeline.labelPlaceholder', { index: index + 1 })}
             inputProps={{ maxLength: LABEL_MAX_LENGTH }}
             onChange={(e) => {
               const next = [...value];
@@ -207,9 +220,9 @@ function LabelsEditor({
               }
             }}
           />
-          <Tooltip title="删除该项">
+          <Tooltip title={t('pipeline.deleteLabelRow')}>
             <span>
-              <IconButton size="small" aria-label="删除标签项" onClick={() => removeRow(index)}>
+              <IconButton size="small" aria-label={t('pipeline.deleteLabelRow')} onClick={() => removeRow(index)}>
                 <DeleteOutlineOutlined fontSize="small" />
               </IconButton>
             </span>
@@ -224,7 +237,7 @@ function LabelsEditor({
           onChange([...value, '']);
         }}
       >
-        添加标签
+        {t('pipeline.addLabelRow')}
       </Button>
     </Stack>
   );
@@ -241,6 +254,7 @@ export default function ParamPanel(): JSX.Element {
   const updateNodeParams = usePipelineStore((s) => s.updateNodeParams);
   const setNodeModel = usePipelineStore((s) => s.setNodeModel);
   const currentProjectId = useProjectStore((s) => s.currentId);
+  const { t } = useTranslation();
 
   const [models, setModels] = useState<ModelMeta[]>([]);
   /** 模型上传中（禁用上传按钮，避免重复提交）。 */
@@ -346,14 +360,14 @@ export default function ParamPanel(): JSX.Element {
     }
   };
 
-  /** 渲染单个字段控件。 */
+  /** 渲染单个字段控件（select 选项 label 按平行字典 value 寻址，value 冻结不变）。 */
   const renderField = (field: ParamField): JSX.Element => {
     switch (field.type) {
       case 'number': {
         const value = readFieldValue(node, field);
         const num = typeof value === 'number' ? value : numericDefault(field);
         return (
-          <FieldShell field={field}>
+          <FieldShell kind={node.kind} field={field}>
             <TextField
               size="small"
               fullWidth
@@ -382,7 +396,7 @@ export default function ParamPanel(): JSX.Element {
         const max = field.max ?? 100;
         const step = field.step ?? 1;
         return (
-          <FieldShell field={field}>
+          <FieldShell kind={node.kind} field={field}>
             <Stack direction="row" spacing={1} alignItems="center">
               <Slider
                 size="small"
@@ -396,7 +410,7 @@ export default function ParamPanel(): JSX.Element {
                   patchParam(field.key, clampNumber(Array.isArray(v) ? (v[0] ?? min) : v, field));
                 }}
               />
-              <Typography variant="caption" sx={{ minWidth: 42, textAlign: 'right' }}>
+              <Typography variant="caption" sx={{ minWidth: 42, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
                 {num}
               </Typography>
             </Stack>
@@ -407,7 +421,7 @@ export default function ParamPanel(): JSX.Element {
         const value = readFieldValue(node, field);
         const current = typeof value === 'string' ? value : '';
         return (
-          <FieldShell field={field}>
+          <FieldShell kind={node.kind} field={field}>
             <TextField
               size="small"
               fullWidth
@@ -417,7 +431,7 @@ export default function ParamPanel(): JSX.Element {
             >
               {(field.options ?? []).map((opt) => (
                 <MenuItem key={opt.value} value={opt.value}>
-                  {opt.label}
+                  {toolText(node.kind, `params.${field.key}.options.${opt.value}`, opt.label)}
                 </MenuItem>
               ))}
             </TextField>
@@ -428,7 +442,7 @@ export default function ParamPanel(): JSX.Element {
         const value = readFieldValue(node, field);
         const on = value === true;
         return (
-          <FieldShell field={field}>
+          <FieldShell kind={node.kind} field={field}>
             <FormControlLabel
               control={
                 <Switch
@@ -437,7 +451,7 @@ export default function ParamPanel(): JSX.Element {
                   onChange={(e) => patchParam(field.key, e.target.checked)}
                 />
               }
-              label={on ? '已开启' : '已关闭'}
+              label={on ? t('common.on') : t('common.off')}
             />
           </FieldShell>
         );
@@ -446,7 +460,7 @@ export default function ParamPanel(): JSX.Element {
         const value = readFieldValue(node, field);
         const current = typeof value === 'string' ? value : '';
         return (
-          <FieldShell field={field}>
+          <FieldShell kind={node.kind} field={field}>
             <TextField
               size="small"
               fullWidth
@@ -460,7 +474,7 @@ export default function ParamPanel(): JSX.Element {
         const value = readFieldValue(node, field);
         const list = Array.isArray(value) ? value : [];
         return (
-          <FieldShell field={field}>
+          <FieldShell kind={node.kind} field={field}>
             <LabelsEditor value={list} onChange={(next) => patchParam(field.key, [...next])} />
           </FieldShell>
         );
@@ -473,7 +487,7 @@ export default function ParamPanel(): JSX.Element {
             ? node.modelId
             : MODEL_NONE_VALUE;
         return (
-          <FieldShell field={field}>
+          <FieldShell kind={node.kind} field={field}>
             <TextField
               size="small"
               fullWidth
@@ -552,7 +566,7 @@ export default function ParamPanel(): JSX.Element {
         {nodeTitle(node)}
       </Typography>
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-        参数
+        {t('common.parameters')}
       </Typography>
       <Divider sx={{ mb: 1.5 }} />
       {schema === null ? (

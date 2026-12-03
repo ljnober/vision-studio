@@ -1,5 +1,5 @@
 /**
- * PreviewDialog —— 节点预览放大对话框（T09 面板层）。
+ * PreviewDialog —— 节点预览放大对话框（T09 面板层；v1.2 i18n）。
  *
  * 职责：
  * - 展示指定节点的输出预览图（引擎生成的 ≤480px JPEG dataURL）+ 结构化叠加；
@@ -42,31 +42,25 @@ import { useShallow } from 'zustand/react/shallow';
 import { CONTOUR_TABLE_COLUMNS } from '@shared/constants';
 import { MESSAGES } from '@shared/constants/messages';
 import { formatDuration } from '@shared/utils/format';
-import type { NodeId, NodeRunState, TableRow } from '@shared/types';
+import { useTranslation } from '@shared/i18n';
+import type { MessageKey } from '@shared/i18n';
+import type { NodeId, NodeRunStatus, TableRow } from '@shared/types';
 import ResultOverlay from './ResultOverlay';
 import { nodeTitle } from './nodeTitle';
 import { usePipelineStore } from './usePipelineStore';
 import { useImageStore } from '../images/useImageStore';
 
-/**
- * 参考系缺失提示文案。
- *
- * 该文案只服务于「overlay 已有但取不到原图尺寸」的边缘情形（参考图被删除 /
- * 运行前未记录输入图），属面板层局部提示，故定义在本文件内，不进共享 messages 契约。
- */
-const OVERLAY_REFERENCE_MISSING = '无法定位叠加层坐标（本次运行的输入图像已不可用）';
-
-/** 节点状态中文标签。 */
-const STATUS_LABEL: Record<NodeRunState['status'], string> = {
-  idle: '待运行',
-  running: '运行中',
-  ok: '完成',
-  error: '失败',
-  cancelled: '已取消',
+/** 节点状态 → 字典 key 映射（与 NodeCard/Toolbar 共用同一组 key）。 */
+const STATUS_KEY: Record<NodeRunStatus, MessageKey> = {
+  idle: 'pipeline.state.idle',
+  running: 'pipeline.state.running',
+  ok: 'pipeline.state.ok',
+  error: 'pipeline.state.error',
+  cancelled: 'pipeline.state.cancelled',
 };
 
 /** 节点状态徽标色。 */
-const STATUS_COLOR: Record<NodeRunState['status'], 'default' | 'info' | 'success' | 'error' | 'warning'> = {
+const STATUS_COLOR: Record<NodeRunStatus, 'default' | 'info' | 'success' | 'error' | 'warning'> = {
   idle: 'default',
   running: 'info',
   ok: 'success',
@@ -115,6 +109,7 @@ export default function PreviewDialog({ nodeId, onClose }: PreviewDialogProps): 
     useShallow((s) => ({ nodes: s.nodes, states: s.states, runningImageId: s.runningImageId })),
   );
   const images = useImageStore((s) => s.images);
+  const { t } = useTranslation();
 
   const node = useMemo(
     () => nodes.find((n) => n.id === nodeId) ?? null,
@@ -149,7 +144,7 @@ export default function PreviewDialog({ nodeId, onClose }: PreviewDialogProps): 
   );
 
   const title = node === null ? MESSAGES.GRAPH_PREVIEW_DEFAULT_TITLE : nodeTitle(node);
-  const status = state?.status ?? 'idle';
+  const status: NodeRunStatus = state?.status ?? 'idle';
 
   return (
     <Dialog open={nodeId !== null} onClose={onClose} maxWidth="lg" fullWidth>
@@ -158,11 +153,11 @@ export default function PreviewDialog({ nodeId, onClose }: PreviewDialogProps): 
           <Typography variant="h6" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {title}
           </Typography>
-          <Chip size="small" color={STATUS_COLOR[status]} label={STATUS_LABEL[status]} />
+          <Chip size="small" color={STATUS_COLOR[status]} label={t(STATUS_KEY[status])} />
           {state?.durationMs !== undefined && (
             <Chip size="small" variant="outlined" label={formatDuration(state.durationMs)} />
           )}
-          <IconButton size="small" onClick={onClose} aria-label="关闭">
+          <IconButton size="small" onClick={onClose} aria-label={t('common.close')}>
             <CloseIcon />
           </IconButton>
         </Stack>
@@ -186,13 +181,13 @@ export default function PreviewDialog({ nodeId, onClose }: PreviewDialogProps): 
                 alignSelf: 'center',
                 maxWidth: '100%',
                 lineHeight: 0,
-                bgcolor: 'grey.900',
+                bgcolor: 'var(--vs-viewer-bg)', // 观图区固定深底（token，主题无关）
               }}
             >
               <Box
                 component="img"
                 src={state.previewUrl}
-                alt={`${title} 预览`}
+                alt={t('pipeline.previewAlt', { title })}
                 // 不用 objectFit：替换元素在 max-width/max-height 约束下自动保持宽高比，
                 // 元素盒尺寸即图像渲染尺寸，SVG 叠加层可与之精确对齐
                 sx={{ display: 'block', maxWidth: '100%', maxHeight: '58vh' }}
@@ -212,7 +207,7 @@ export default function PreviewDialog({ nodeId, onClose }: PreviewDialogProps): 
           {/* 参考系缺失提示：叠加层无法定位到原图像素坐标 */}
           {overlayReferenceMissing && (
             <Typography variant="caption" color="warning.main">
-              {OVERLAY_REFERENCE_MISSING}
+              {t('pipeline.overlayReferenceMissing')}
             </Typography>
           )}
 
@@ -220,7 +215,7 @@ export default function PreviewDialog({ nodeId, onClose }: PreviewDialogProps): 
           {state?.table !== undefined && state.table.length > 0 && (
             <Box>
               <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
-                表格输出（{state.table.length} 行）
+                {t('pipeline.tableOutput', { count: state.table.length })}
               </Typography>
               <TableContainer sx={{ maxHeight: '32vh' }}>
                 <Table size="small" stickyHeader>

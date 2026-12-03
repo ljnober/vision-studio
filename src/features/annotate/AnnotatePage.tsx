@@ -1,5 +1,5 @@
 /**
- * AnnotatePage —— 标注工作台主页面（T11，替换 T02 占位）。
+ * AnnotatePage —— 标注工作台主页面（T11，替换 T02 占位；v1.2 i18n）。
  * 布局：LabelBar（工具+类别）｜ AnnotateCanvas（画布主体）｜ 右侧栏（图像导航+标注列表+导出）。
  * 挂载时拉取图像序列；无项目/无图像分别给出引导空态。
  */
@@ -13,6 +13,7 @@ import { useUiStore } from '@shared/stores/uiStore';
 import { useSettingsStore } from '@shared/stores/settingsStore';
 import { toAppError } from '@shared/errors';
 import { MESSAGES } from '@shared/constants/messages';
+import { useTranslation } from '@shared/i18n';
 import { downloadJson } from '@shared/utils/download';
 import { exportStamp } from '@shared/utils/format';
 import EmptyState from '@shared/components/EmptyState';
@@ -42,6 +43,7 @@ export default function AnnotatePage(): JSX.Element {
   const lastLabel = useSettingsStore((s) => s.lastLabel);
   const setActiveLabel = useAnnotateStore((s) => s.setActiveLabel);
   const [exporting, setExporting] = useState(false);
+  const { t } = useTranslation();
 
   // 进入页面：拉图像序列 + 恢复上次使用的标注类别
   useEffect(() => {
@@ -65,9 +67,9 @@ export default function AnnotatePage(): JSX.Element {
     }
     if (annotationsCount === 0) {
       const ok = await confirm({
-        title: '导出确认',
+        title: t('annotate.exportConfirmTitle'),
         content: MESSAGES.ANNOTATION_EMPTY_EXPORT,
-        confirmText: '仍要导出',
+        confirmText: t('annotate.exportAnyway'),
       });
       if (!ok) {
         return;
@@ -76,8 +78,11 @@ export default function AnnotatePage(): JSX.Element {
     setExporting(true);
     try {
       const grouped = await collectExport();
-      const json = buildAnnotationsExport({ id: projectId, name: projectName ?? '未命名项目' }, grouped);
-      downloadJson(json, annotationsExportFileName(projectName ?? '项目', exportStamp()));
+      const json = buildAnnotationsExport(
+        { id: projectId, name: projectName ?? t('annotate.unnamedProject') },
+        grouped,
+      );
+      downloadJson(json, annotationsExportFileName(projectName ?? t('annotate.unnamedProject'), exportStamp()));
       toast(MESSAGES.ANNOTATION_EXPORTED, 'success');
     } catch (error) {
       toast(toAppError(error).message, 'error');
@@ -89,21 +94,21 @@ export default function AnnotatePage(): JSX.Element {
   /** COCO 导出（P1 占位入口，点击提示暂未开放）。 */
   const handleExportCoco = async (): Promise<void> => {
     void cocoExportFileName('占位', '占位'); // P1 启用时使用
-    toast('COCO 格式导出将在后续版本开放，当前请使用 JSON 导出', 'info');
+    toast(t('annotate.cocoPlaceholder'), 'info');
   };
 
   /* —— 空态分支 —— */
   if (projectId === null) {
     return (
       <Box sx={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <EmptyState title={MESSAGES.PROJECT_NOT_SELECTED} description="请先在「项目管理」中创建或选择一个项目" />
+        <EmptyState title={MESSAGES.PROJECT_NOT_SELECTED} description={t('annotate.noProjectHint')} />
       </Box>
     );
   }
   if (imageIds.length === 0) {
     return (
       <Box sx={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <EmptyState title="暂无图像" description="请先在「图像源」页面导入图像，再返回本页标注" />
+        <EmptyState title={t('images.emptyTitle')} description={t('annotate.noImagesHint')} />
       </Box>
     );
   }
@@ -120,17 +125,17 @@ export default function AnnotatePage(): JSX.Element {
       >
         {/* 图像导航条 */}
         <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 1.5, py: 1 }}>
-          <Tooltip title="上一张">
+          <Tooltip title={t('images.prev')}>
             <span>
               <Button size="small" disabled={currentIndex <= 1} onClick={() => void navigate(-1)}>
                 <ChevronLeftOutlined />
               </Button>
             </span>
           </Tooltip>
-          <Typography variant="body2" sx={{ flex: 1, textAlign: 'center' }}>
+          <Typography variant="body2" sx={{ flex: 1, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>
             {currentIndex} / {imageIds.length}
           </Typography>
-          <Tooltip title="下一张">
+          <Tooltip title={t('images.next')}>
             <span>
               <Button size="small" disabled={currentIndex >= imageIds.length} onClick={() => void navigate(1)}>
                 <ChevronRightOutlined />
@@ -140,13 +145,13 @@ export default function AnnotatePage(): JSX.Element {
         </Stack>
         <Box sx={{ px: 1.5, pb: 1 }}>
           <Typography variant="caption" color="text.secondary" noWrap>
-            类别：{labels.join('、')}
+            {t('annotate.labelsLine', { labels: labels.join('、') })}
           </Typography>
         </Box>
 
         {/* 标注列表 */}
         <Stack direction="row" alignItems="center" sx={{ px: 1.5, py: 0.5 }}>
-          <Typography variant="subtitle2">标注列表（{annotationsCount}）</Typography>
+          <Typography variant="subtitle2">{t('annotate.listTitle', { count: annotationsCount })}</Typography>
         </Stack>
         <AnnotationList />
 
@@ -158,10 +163,10 @@ export default function AnnotatePage(): JSX.Element {
             disabled={exporting}
             onClick={() => void handleExportJson()}
           >
-            导出 JSON
+            {t('annotate.exportJson')}
           </Button>
           <Button size="small" disabled onClick={() => void handleExportCoco()}>
-            导出 COCO（即将开放）
+            {t('annotate.cocoButton')}
           </Button>
         </Stack>
       </Stack>

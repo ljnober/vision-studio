@@ -9,6 +9,7 @@ import { Box, Skeleton } from '@mui/material';
 import BrokenImageOutlined from '@mui/icons-material/BrokenImageOutlined';
 import type { ImageAssetMeta } from '@shared/types';
 import { useImageStore } from './useImageStore';
+import { useTranslation } from '@shared/i18n';
 
 export interface ThumbCellProps {
   /** 图像元数据 */
@@ -34,6 +35,7 @@ export default function ThumbCell({ meta, visible, selected, onClick, onDelete }
   const loadThumbUrl = useImageStore((s) => s.loadThumbUrl);
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const { t } = useTranslation();
 
   useEffect(() => {
     if (!visible || failed) {
@@ -72,8 +74,8 @@ export default function ThumbCell({ meta, visible, selected, onClick, onDelete }
         borderRadius: 1.5,
         overflow: 'hidden',
         cursor: 'pointer',
-        border: (t) =>
-          `2px solid ${selected ? t.palette.primary.main : t.palette.divider}`,
+        border: (th) =>
+          `2px solid ${selected ? th.palette.primary.main : th.palette.divider}`,
         bgcolor: 'action.hover',
         transition: (t) => t.transitions.create('border-color'),
         '&:hover .thumb-delete': { opacity: 1 },
@@ -110,7 +112,7 @@ export default function ThumbCell({ meta, visible, selected, onClick, onDelete }
           px: 1,
           py: 0.5,
           opacity: 0,
-          transition: (t) => t.transitions.create('opacity'),
+          transition: (th) => th.transitions.create('opacity'),
           background: 'linear-gradient(transparent, rgba(0,0,0,0.65))',
           color: '#fff',
           fontSize: 12,
@@ -125,7 +127,8 @@ export default function ThumbCell({ meta, visible, selected, onClick, onDelete }
       <Box
         className="thumb-delete"
         component="button"
-        title="删除图像"
+        title={t('images.deleteImage')}
+        aria-label={t('images.deleteImage')}
         onClick={(event) => {
           event.stopPropagation();
           onDelete(meta.id);
@@ -143,7 +146,7 @@ export default function ThumbCell({ meta, visible, selected, onClick, onDelete }
           justifyContent: 'center',
           cursor: 'pointer',
           opacity: 0,
-          transition: (t) => t.transitions.create('opacity'),
+          transition: (th) => th.transitions.create('opacity'),
           bgcolor: 'rgba(0,0,0,0.55)',
           color: '#fff',
           '&:hover': { bgcolor: 'error.main' },

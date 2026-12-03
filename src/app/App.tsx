@@ -2,27 +2,66 @@
  * App.tsx —— 应用外壳（T02）。
  * 结构：ThemeManager 包裹 AppShell；AppShell = AppBar + Sidebar + Router + 全局浮层。
  * 网络离线监听为全局性关注点，收敛在此处（online/offline 系统级事件）。
+ *
+ * 双主题接线（02-ux-i18n-spec.md §2.5）：
+ * - useResolvedMode：settingsStore.themeMode → 'light'|'dark'（'system' 跟随 matchMedia，本期 UI 不产生该值）；
+ * - ThemeProvider 按 mode useMemo 重建 theme（createVsTheme），首帧前 persist 同步 hydrate，无白闪；
+ * - useEffect 写 documentElement.dataset.vsTheme → --vs-* CSS 变量整组切换；
+ * - 语言副作用：document.documentElement.lang 随 locale 同步（读屏发音/浏览器翻译提示正确）。
+ * i18n 无 Provider：zustand 驱动，组件经 useTranslation 订阅。
  */
-import { useCallback, useEffect, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { CssBaseline, Stack, ThemeProvider } from '@mui/material';
 import AppBar from './Layout/AppBar';
 import Sidebar from './Layout/Sidebar';
 import Router from './router';
-import { theme } from './theme';
+import { createVsTheme, applyCssVariables } from './theme';
 import ToastHost from '@shared/components/ToastHost';
 import ConfirmDialog from '@shared/components/ConfirmDialog';
 import { useUiStore } from '@shared/stores/uiStore';
+import { useSettingsStore } from '@shared/stores/settingsStore';
 import { MESSAGES } from '@shared/constants/messages';
 import { useProjectStore } from '../features/projects/useProjectStore';
 
+/** 解析实际模式：'system' 跟随 matchMedia（本期 UI 不产生该值，类型兼容保留）。 */
+function useResolvedMode(): 'light' | 'dark' {
+  const themeMode = useSettingsStore((s) => s.themeMode);
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia('(prefers-color-scheme: dark)').matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return themeMode === 'system' ? (systemDark ? 'dark' : 'light') : themeMode;
+}
+
 /** 主题容器：全局唯一 ThemeProvider + CssBaseline（Tailwind 基线由 index.css 承担）。 */
 function ThemeManager({ children }: { children: ReactNode }): JSX.Element {
+  const mode = useResolvedMode();
+  // 模式不变不重建（useMemo）；切换时 palette 换源，CSS 变量由下方 effect 整组切换
+  const theme = useMemo(() => createVsTheme(mode), [mode]);
+  useEffect(() => {
+    // 驱动 --vs-* 变量切换 + color-scheme（原生滚动条/表单控件跟随）
+    document.documentElement.dataset.vsTheme = mode;
+    applyCssVariables(mode);
+  }, [mode]);
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
       {children}
     </ThemeProvider>
   );
+}
+
+/** 语言副作用钩子：<html lang> 随 locale 同步。 */
+function useDocumentLang(): void {
+  const locale = useSettingsStore((s) => s.locale);
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
 }
 
 /** 离线监听钩子：离线时 toast 一次；恢复在线时提示已重连。 */
@@ -49,6 +88,7 @@ function useOfflineWatcher(): void {
 /** 外壳骨架：顶栏 + 侧栏 + 路由内容 + 全局浮层（纵向布局撑满视口）。 */
 function AppShell(): JSX.Element {
   useOfflineWatcher();
+  useDocumentLang();
 
   /**
    * 项目 store 初始化（契约 stores.ts：App 挂载调用一次）。

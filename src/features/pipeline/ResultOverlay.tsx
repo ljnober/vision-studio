@@ -22,9 +22,10 @@
 import { useEffect, useRef } from 'react';
 import { Box } from '@mui/material';
 import type { Detection, MatchHit, PreviewPayload, SegMask } from '@shared/types';
+import { OVERLAY_LABEL_COLORS } from '@shared/theme/tokens';
 
 /** 类别配色表（按哈希稳定取色）。 */
-const LABEL_COLORS = ['#2456e6', '#d32f2f', '#2e7d32', '#ed6c02', '#7b4dd6', '#00838f'];
+// 类别配色迁移至 token 常量 OVERLAY_LABEL_COLORS（主题无关的数据可视化色）
 
 /** 掩码填充透明度。 */
 const MASK_ALPHA = 0.38;
@@ -35,7 +36,7 @@ export function overlayColor(label: string): string {
   for (let i = 0; i < label.length; i++) {
     hash = (hash * 31 + label.charCodeAt(i)) >>> 0;
   }
-  return LABEL_COLORS[hash % LABEL_COLORS.length];
+  return OVERLAY_LABEL_COLORS[hash % OVERLAY_LABEL_COLORS.length];
 }
 
 /** 掩码层：把 0/1 掩码逐像素着半透明色（canvas 内部分辨率=掩码尺寸）。 */
@@ -109,7 +110,7 @@ function renderDetection(det: Detection, strokeWidth: number, fontSize: number):
         fill={color}
         fontSize={fontSize}
         fontWeight={600}
-        stroke="#ffffff"
+        stroke='var(--vs-overlay-halo)'
         strokeWidth={strokeWidth * 0.4}
         paintOrder="stroke"
       >
@@ -141,7 +142,7 @@ function renderMatch(hit: MatchHit, index: number, strokeWidth: number, fontSize
         fill={color}
         fontSize={fontSize}
         fontWeight={600}
-        stroke="#ffffff"
+        stroke='var(--vs-overlay-halo)'
         strokeWidth={strokeWidth * 0.4}
         paintOrder="stroke"
       >
@@ -174,7 +175,7 @@ function renderContour(
         fill={color}
         fontSize={fontSize}
         fontWeight={600}
-        stroke="#ffffff"
+        stroke='var(--vs-overlay-halo)'
         strokeWidth={strokeWidth * 0.4}
         paintOrder="stroke"
       >

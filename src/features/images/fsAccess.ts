@@ -6,6 +6,7 @@
  * 用户取消一律返回空数组（不静默弹第二个选择器）。
  */
 import { SUPPORTED_IMAGE_EXTENSIONS, SUPPORTED_IMAGE_MIME_TYPES } from '@shared/constants';
+import { t } from '@shared/i18n';
 
 /** 选择途径：FS Access 单文件多选 / FS Access 目录 / input 降级。 */
 export type ImagePickVia = 'file-picker' | 'directory-picker' | 'input-fallback';
@@ -82,7 +83,8 @@ async function pickViaOpenFilePicker(): Promise<File[]> {
   try {
     const handles = await w.showOpenFilePicker({
       multiple: true,
-      types: [{ description: '图像文件', accept: PICKER_ACCEPT }],
+      // 类型描述随界面语言实时解析（非 React 调用点，全局 t()）
+      types: [{ description: t('images.fsTypeDescription'), accept: PICKER_ACCEPT }],
     });
     const files: File[] = [];
     for (const handle of handles) {
