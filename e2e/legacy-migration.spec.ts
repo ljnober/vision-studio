@@ -18,6 +18,7 @@ import {
   readEngineRequests,
   recordEngineRequests,
   seedV1Database,
+  switchProject,
 } from './helpers';
 
 const LEGACY_PROJECT_ID = 'legacy-project-1';
@@ -42,6 +43,8 @@ test.describe('vision-studio IndexedDB v1→v2 迁移（T-SRC-05）', () => {
     // Act：首次导航触发 v1→v2 upgrade（播种脚本先于应用脚本执行）
     await gotoHash(page, '#/projects');
     await expect(page.getByRole('heading', { name: '老库项目', exact: true })).toBeVisible();
+    // 老库项目可被列出并通过项目选择器正常进入工作上下文
+    await switchProject(page, '老库项目');
     await expect(projectPicker(page)).toContainText('老库项目');
 
     // Assert：迁移后的库结构与数据
@@ -78,6 +81,8 @@ test.describe('vision-studio IndexedDB v1→v2 迁移（T-SRC-05）', () => {
 
   test('迁移后老图片可列出并可作为运行输入跑完整条流水线', async ({ page }) => {
     await gotoHash(page, '#/images');
+    // 迁移后的项目先经选择器进入（老库无 lastProjectId 偏好，属预期行为）
+    await switchProject(page, '老库项目');
     await expect(page.getByRole('img', { name: 'legacy-one.png' })).toBeVisible();
     await expect(page.getByRole('img', { name: 'legacy-two.png' })).toBeVisible();
 

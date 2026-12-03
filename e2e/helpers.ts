@@ -141,6 +141,18 @@ export async function selectSource(page: Page, name: string): Promise<void> {
   await expect(row).toHaveClass(/Mui-selected/);
 }
 
+/**
+ * 与冻结 helper selectImageViaLightbox 行为一致，但按指定文件名点选。
+ * 冻结 helper 硬编码 e2e-sample.png，命名图片用例必须走本新增版本。
+ */
+export async function selectNamedImageViaLightbox(page: Page, fileName: string): Promise<void> {
+  await page.getByRole('img', { name: fileName }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: '关闭' }).click();
+  await expect(dialog).toBeHidden();
+}
+
 /** 上传一张内存 32×32 PNG，但使用指定文件名（用于跨源/跨输入区分）。 */
 export async function uploadNamedImage(page: Page, fileName: string): Promise<void> {
   await page.getByRole('button', { name: '选择图像' }).click();
@@ -282,8 +294,17 @@ export async function seedV1Database(page: Page, options: SeedV1Options): Promis
     }
     localStorage.setItem('vision-studio-last-project', seed.projectId);
     const opening = indexedDB.open('vision-studio', 1);
+    /**
+     * 关键：建 store 与播种写入必须在同一个 versionchange 事务内完成。
+     * 若在 onsuccess 里另开 readwrite 事务，会与应用紧随其后的 open(v2) 升级抢跑，
+     * 导致升级读到的 projects/images 为空（第 1 轮实测失败）。
+     */
     opening.onupgradeneeded = () => {
       const db = opening.result;
+      const tx = opening.transaction;
+      if (tx === null) {
+        return;
+      }
       const projects = db.createObjectStore('projects', { keyPath: 'id' });
       projects.createIndex('updatedAt', 'updatedAt');
       const images = db.createObjectStore('images', { keyPath: 'id' });
@@ -295,15 +316,9 @@ export async function seedV1Database(page: Page, options: SeedV1Options): Promis
       const annotations = db.createObjectStore('annotations', { keyPath: 'id' });
       annotations.createIndex('imageId', 'imageId');
       annotations.createIndex('projectId', 'projectId');
-    };
-    opening.onsuccess = () => {
-      const db = opening.result;
+
       const bytes = Uint8Array.from(atob(seed.pngBase64), (ch) => ch.charCodeAt(0));
       const blob = new Blob([bytes], { type: 'image/png' });
-      const tx = db.transaction(
-        ['projects', 'images', 'thumbs', 'models', 'annotations'],
-        'readwrite',
-      );
       tx.objectStore('projects').put({
         id: seed.projectId,
         name: seed.projectName,
@@ -335,11 +350,11 @@ export async function seedV1Database(page: Page, options: SeedV1Options): Promis
         });
         tx.objectStore('thumbs').put({ id: item.id, blob });
       }
-      tx.oncomplete = () => {
-        sessionStorage.setItem('e2e-v1-seeded', '1');
-        db.close();
-      };
-      tx.onerror = () => db.close();
+    };
+    opening.onsuccess = () => {
+      sessionStorage.setItem('e2e-v1-seeded', '1');
+      // 立即释放 v1 连接，让应用发起的 open(v2) 升级事务尽快开始
+      opening.result.close();
     };
   }, options);
 }

@@ -21,6 +21,7 @@ import {
   recordEngineRequests,
   renameSource,
   selectImageViaLightbox,
+  selectNamedImageViaLightbox,
   selectSource,
   sourceRows,
   switchProject,
@@ -109,7 +110,7 @@ test.describe('vision-studio 图像源增量场景（T-SRC-05）', () => {
     await uploadNamedImage(page, 'b-pic.png');
 
     // 给该图写一条真实标注，供级联清理断言
-    await selectImageViaLightbox(page);
+    await selectNamedImageViaLightbox(page, 'b-pic.png');
     await page.getByRole('link', { name: '标注工作台' }).click();
     await expect(page.getByText('1 / 1', { exact: true })).toBeVisible();
     await drawAnnotation(page);
@@ -175,7 +176,7 @@ test.describe('vision-studio 图像源增量场景（T-SRC-05）', () => {
     await uploadNamedImage(page, 'chosen.png');
     await uploadNamedImage(page, 'decoy.png');
     // 灯箱点选留下 selectedId=decoy.png；显式选择必须优先于它
-    await selectImageViaLightbox(page);
+    await selectNamedImageViaLightbox(page, 'decoy.png');
     await page.getByRole('link', { name: '工具流画布' }).click();
     await addTool(page, '阈值分割');
 
@@ -275,7 +276,7 @@ test.describe('vision-studio 图像源增量场景（T-SRC-05）', () => {
     await createSource(page, '临时源');
     await selectSource(page, '临时源');
     await uploadNamedImage(page, 'temp-pic.png');
-    await selectImageViaLightbox(page);
+    await selectNamedImageViaLightbox(page, 'temp-pic.png');
 
     // 工作台显式选中临时源下的图
     await page.getByRole('link', { name: '工具流画布' }).click();

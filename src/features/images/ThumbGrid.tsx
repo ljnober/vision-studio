@@ -58,6 +58,13 @@ export default function ThumbGrid({ images, selectedId, onOpen, onDelete }: Thum
     return () => observer.disconnect();
   }, [images.length]);
 
+  /**
+   * 当前渲染窗口的图片 id 序列。
+   * 切图像源 / 换列表时 renderCount 可能不变（两个源各 1 张图时恒为 1），
+   * 仅依赖 renderCount 会让新 id 的 DOM 节点从未被 observe → Skeleton 永不解除。
+   */
+  const idsKey = images.slice(0, renderCount).map((image) => image.id).join('|');
+
   // 已渲染格子的渐进可见性：单 observer 统一管理
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -84,7 +91,7 @@ export default function ThumbGrid({ images, selectedId, onOpen, onDelete }: Thum
       observer.observe(el);
     }
     return () => observer.disconnect();
-  }, [renderCount]);
+  }, [renderCount, idsKey]);
 
   /** 格子 DOM 注册（ref 回调，供 observer 集中观察）。 */
   const registerCell = useCallback((id: string, el: HTMLElement | null) => {
