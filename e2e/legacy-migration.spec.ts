@@ -1,5 +1,5 @@
 /**
- * T-SRC-05 DB v1→v2 迁移 E2E。
+ * T-SRC-05 DB v1→v4 迁移 E2E。
  *
  * 在应用脚本执行之前用 addInitScript 预置真实 IndexedDB v1（库名 vision-studio、
  * 五个 store、图片记录无 sourceId），随后应用首次打开 DB 即触发 upgrade 回填；
@@ -27,7 +27,7 @@ const LEGACY_IMAGES = [
   { id: 'legacy-img-2', fileName: 'legacy-two.png', createdAt: '2020-01-02T00:00:00.000Z' },
 ];
 
-test.describe('vision-studio IndexedDB v1→v2 迁移（T-SRC-05）', () => {
+test.describe('vision-studio IndexedDB v1→v4 迁移（T-SRC-05）', () => {
   test.beforeEach(async ({ page }) => {
     await disableNativePicker(page);
     await recordEngineRequests(page);
@@ -40,16 +40,16 @@ test.describe('vision-studio IndexedDB v1→v2 迁移（T-SRC-05）', () => {
   });
 
   test('迁移后图片不丢、id/createdAt 不变，默认源恰好一条且全部图片已回填', async ({ page }) => {
-    // Act：首次导航触发 v1→v2 upgrade（播种脚本先于应用脚本执行）
+    // Act：首次导航触发 v1→v4 upgrade（播种脚本先于应用脚本执行）
     await gotoHash(page, '#/projects');
     await expect(page.getByRole('heading', { name: '老库项目', exact: true })).toBeVisible();
     // 老库项目可被列出并通过项目选择器正常进入工作上下文
     await switchProject(page, '老库项目');
     await expect(projectPicker(page)).toContainText('老库项目');
 
-    // Assert：迁移后的库结构与数据
+    // Assert：迁移后的库结构与数据（DB_VERSION 已由 v2 升至 v4，验收口径同步为 v4）
     const snapshot = await readDbSnapshot(page);
-    expect(snapshot.version).toBe(2);
+    expect(snapshot.version).toBe(4);
     expect(snapshot.projects.map((project) => project.id)).toEqual([LEGACY_PROJECT_ID]);
     expect(snapshot.images).toHaveLength(LEGACY_IMAGES.length);
     expect(snapshot.counts.thumbs).toBe(LEGACY_IMAGES.length);
@@ -70,7 +70,7 @@ test.describe('vision-studio IndexedDB v1→v2 迁移（T-SRC-05）', () => {
     await page.reload();
     await expect(page.getByRole('heading', { name: '老库项目', exact: true })).toBeVisible();
     const afterReload = await readDbSnapshot(page);
-    expect(afterReload.version).toBe(2);
+    expect(afterReload.version).toBe(4);
     expect(afterReload.sources).toHaveLength(1);
     expect(afterReload.sources[0].id).toBe(defaultId);
     expect(afterReload.images.map((image) => image.id).sort()).toEqual(

@@ -129,4 +129,11 @@ export const MESSAGES = {
   get CONFIRM_DELETE_MODEL() { return t('annotate.modelDeleteConfirm'); },
   get UNKNOWN_ERROR() { return t('common.unknownError'); },
   get OPERATION_CANCELLED() { return t('common.operationCancelled'); },
+
+  /* —— 存储统一化（T05 追加：既有键与签名全部不变） —— */
+  get STORAGE_OTHER_TAB() { return t('storage.degraded.otherTab'); },
+  get STORAGE_LIMITED_FILTER() { return t('storage.degraded.limitedFilter'); },
+  get STORAGE_OPFS_UNAVAILABLE() { return t('storage.degraded.opfsUnavailable'); },
+  get STORAGE_MIGRATION_DONE() { return t('storage.migration.done'); },
+  STORAGE_INVALID_COUNT: (count: number): string => t('storage.reconcile.invalid', { count }),
 } as const;

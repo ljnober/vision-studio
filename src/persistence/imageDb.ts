@@ -1,8 +1,11 @@
 /**
- * 图像资产持久化模块（images/thumbs 两 store 联动，删除时级联 annotations）：
- * 单图入库（校验→解码测尺寸→缩略图→单事务写）、批量导入（并发 4/批 + 进度钩子 + 取消）、
- * 元数据/Blob 查询、级联删除、计数。
- * 流程冻结见 ARCHITECTURE.md 3.1 时序图。
+ * 图像资产持久化模块（T03 存储统一化后：二进制 / 元数据 / 缩略图三方分离）。
+ *
+ * 冻结签名零改动；内部改为「先文件、后元数据、再缩略图」：
+ *   assertImageSupported + measureImage/createThumb → 生成纯元数据
+ *   → BinaryPorts.putImageBlob → QueryPorts.upsertImageMetas → IDB thumbs 单事务
+ * 任一步失败回滚已写文件与元数据；并发 4/批、进度钩子、取消、格式/体积校验语义不变。
+ * 读 API 全部委托 BinaryPorts / QueryPorts，getThumbBlob 仍只读 IDB thumbs。
  */
 import {
   IMPORT_CONCURRENCY,
@@ -10,7 +13,7 @@ import {
   SUPPORTED_IMAGE_EXTENSIONS,
   SUPPORTED_IMAGE_MIME_TYPES,
 } from '@shared/constants';
-import { errFileTooLarge, errImageNotFound, errUnsupportedFormat, toAppError } from '@shared/errors';
+import { errFileTooLarge, errUnsupportedFormat, toAppError } from '@shared/errors';
 import type {
   AppError,
   ImageAssetMeta,
@@ -18,9 +21,11 @@ import type {
   ImageSourceId,
   ProjectId,
 } from '@shared/types';
+import type { ImageMetaRow } from '@shared/contracts/storage';
 import { newId, nowIso } from '@shared/utils/id';
-import { getDb, toPersistenceError } from './db';
-import type { ImageRecord } from './db';
+import { getDb, toPersistenceError as toPersistenceError } from './db';
+import { getBinaryPorts, getQueryPorts } from './ports';
+import { deleteImageCascade } from './deletion';
 import { createThumb } from './thumbnail';
 
 /** 支持的扩展名 → MIME 映射（file.type 缺失时按扩展名兜底）。 */
@@ -70,26 +75,30 @@ async function measureImage(file: File): Promise<{ width: number; height: number
   return size;
 }
 
-/** 剥离 images 记录中的 Blob，得到可安全进入 React 状态的元数据。 */
-function toImageMeta(record: ImageRecord): ImageAssetMeta {
-  return {
-    id: record.id,
-    projectId: record.projectId,
-    sourceId: record.sourceId,
-    fileName: record.fileName,
-    width: record.width,
-    height: record.height,
-    sizeBytes: record.sizeBytes,
-    mimeType: record.mimeType,
-    createdAt: record.createdAt,
-    thumbWidth: record.thumbWidth,
-    thumbHeight: record.thumbHeight,
-  };
+/** 纯元数据 → 查询端口行（invalid=false，新增记录默认有效）。 */
+function toMetaRow(meta: ImageAssetMeta): ImageMetaRow {
+  return { ...meta, invalid: false };
 }
 
 /**
- * 单图入库：校验（格式/≤50MB）→解码测尺寸→生成缩略图→元数据+原图+缩略图单事务写入。
- * 任何一步失败抛 AppError（UNSUPPORTED_FORMAT / FILE_TOO_LARGE / QUOTA_EXCEEDED 等）。
+ * IDB 兼容镜像 + 缩略图写入（同事务）。
+ * images store 只写纯元数据（绝不含 blob），仅供 frozen pipeline.worker 点查
+ * getImageMeta / getImageBlob 使用；SQLite 仍是主线程列表/计数/筛选的唯一主查询源。
+ */
+async function writeImageMirror(meta: ImageAssetMeta, blob: Blob): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction(['images', 'thumbs'], 'readwrite');
+  const images = tx.objectStore('images');
+  const thumbs = tx.objectStore('thumbs');
+  await images.put(meta);
+  await thumbs.put({ id: meta.id, blob });
+  await tx.done;
+}
+
+/**
+ * 单图入库：校验（格式/≤50MB）→解码测尺寸→生成缩略图→
+ * 文件（OPFS/降级 store）→ 元数据（QueryPorts）→ 缩略图（IDB 单事务）。
+ * 任何一步失败回滚文件与元数据，并抛 AppError（原有错误码语义不变）。
  */
 export async function putImage(
   input: { projectId: ProjectId; sourceId: ImageSourceId; file: File },
@@ -112,13 +121,26 @@ export async function putImage(
       thumbWidth: thumb.thumbWidth,
       thumbHeight: thumb.thumbHeight,
     };
-    // 红线：图像记录（含 blob）+ 缩略图合并进单事务
-    const db = await getDb();
-    const tx = db.transaction(['images', 'thumbs'], 'readwrite');
-    const imageRecord: ImageRecord = { ...meta, blob: file };
-    tx.objectStore('images').put(imageRecord);
-    tx.objectStore('thumbs').put({ id: meta.id, blob: thumb.blob });
-    await tx.done;
+    const binary = getBinaryPorts();
+    // 固定顺序：先写文件；文件失败时不产生任何元数据
+    await binary.putImageBlob(meta.id, file, file.size);
+    try {
+      await getQueryPorts().upsertImageMetas([toMetaRow(meta)]);
+      await writeImageMirror(meta, thumb.blob);
+    } catch (error) {
+      // 跨存储无原子事务：回滚文件 + 元数据，失败不掩盖原始异常
+      try {
+        await binary.deleteImageBlob(meta.id);
+      } catch {
+        // 删除幂等，忽略清理异常
+      }
+      try {
+        await getQueryPorts().deleteImageMetas([meta.id]);
+      } catch {
+        // 元数据可能尚未写入，忽略清理异常
+      }
+      throw error;
+    }
     return meta;
   } catch (error) {
     throw toPersistenceError(error);
@@ -172,12 +194,10 @@ export async function importImages(
   return { ok, failed };
 }
 
-/** 项目全部图像元数据（projectId 索引查询，按 createdAt 降序）。 */
+/** 项目全部图像元数据（QueryPorts 全量语义，按 createdAt 降序）。 */
 export async function listImageAssets(projectId: ProjectId): Promise<ImageAssetMeta[]> {
   try {
-    const db = await getDb();
-    const records = await db.getAllFromIndex('images', 'projectId', projectId);
-    return records.map(toImageMeta).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return await getQueryPorts().listImageMetas(projectId);
   } catch (error) {
     throw toPersistenceError(error);
   }
@@ -186,9 +206,7 @@ export async function listImageAssets(projectId: ProjectId): Promise<ImageAssetM
 /** 按 id 取图像元数据（不含 Blob）；不存在返回 undefined。 */
 export async function getImageMeta(id: ImageId): Promise<ImageAssetMeta | undefined> {
   try {
-    const db = await getDb();
-    const record = await db.get('images', id);
-    return record === undefined ? undefined : toImageMeta(record);
+    return await getQueryPorts().getImageMeta(id);
   } catch (error) {
     throw toPersistenceError(error);
   }
@@ -197,18 +215,13 @@ export async function getImageMeta(id: ImageId): Promise<ImageAssetMeta | undefi
 /** 取图像原始 Blob；不存在抛 AppError{code:'IMAGE_NOT_FOUND'}。 */
 export async function getImageBlob(id: ImageId): Promise<Blob> {
   try {
-    const db = await getDb();
-    const record = await db.get('images', id);
-    if (record === undefined) {
-      throw errImageNotFound(id);
-    }
-    return record.blob;
+    return await getBinaryPorts().getImageBlob(id);
   } catch (error) {
     throw toPersistenceError(error);
   }
 }
 
-/** 取缩略图 Blob；不存在返回 undefined。 */
+/** 取缩略图 Blob；不存在返回 undefined（thumbs 仍在 IndexedDB）。 */
 export async function getThumbBlob(id: ImageId): Promise<Blob | undefined> {
   try {
     const db = await getDb();
@@ -219,65 +232,36 @@ export async function getThumbBlob(id: ImageId): Promise<Blob | undefined> {
   }
 }
 
-/**
- * 级联删除单张图像：该图全部标注 + 缩略图 + 原图，合并进单事务。
- * 图像不存在抛 AppError{code:'IMAGE_NOT_FOUND'}。
- */
+/** 级联删除单张图像：委托 T04 的 deleteImageCascade（文件→元数据→IDB 残留）。 */
 export async function deleteImage(id: ImageId): Promise<void> {
-  try {
-    const db = await getDb();
-    const tx = db.transaction(['images', 'thumbs', 'annotations'], 'readwrite');
-    const images = tx.objectStore('images');
-    const thumbs = tx.objectStore('thumbs');
-    const annotations = tx.objectStore('annotations');
-    const record = await images.get(id);
-    if (record === undefined) {
-      await tx.done;
-      throw errImageNotFound(id);
-    }
-    // 该图全部标注（游标批量删除，同事务）
-    let cursor = await annotations.index('imageId').openCursor(id);
-    while (cursor !== null) {
-      await cursor.delete();
-      cursor = await cursor.continue();
-    }
-    await thumbs.delete(id);
-    await images.delete(id);
-    await tx.done;
-  } catch (error) {
-    throw toPersistenceError(error);
-  }
+  await deleteImageCascade(id);
 }
 
-/** 项目图像计数（projectId 索引 count）。 */
+/** 项目图像计数（委托 QueryPorts）。 */
 export async function countImages(projectId: ProjectId): Promise<number> {
   try {
-    const db = await getDb();
-    return await db.countFromIndex('images', 'projectId', projectId);
+    return await getQueryPorts().countImages(projectId);
   } catch (error) {
     throw toPersistenceError(error);
   }
 }
 
 /**
- * 某源下全部图像元数据（sourceId 索引查询，按 createdAt 降序）。
- * v1.3 新增；sourceDb 通过 re-export 透出本实现，避免双实现漂移。
+ * 某源下全部图像元数据（QueryPorts 全量语义，按 createdAt 降序）。
+ * sourceDb 通过 re-export 透出本实现，避免双实现漂移。
  */
 export async function listImagesBySource(sourceId: ImageSourceId): Promise<ImageAssetMeta[]> {
   try {
-    const db = await getDb();
-    const records = await db.getAllFromIndex('images', 'sourceId', sourceId);
-    return records.map(toImageMeta).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return await getQueryPorts().listImageMetasBySource(sourceId);
   } catch (error) {
     throw toPersistenceError(error);
   }
 }
 
-/** 某源下图像计数（sourceId 索引 count）。 */
+/** 某源下图像计数（委托 QueryPorts）。 */
 export async function countImagesBySource(sourceId: ImageSourceId): Promise<number> {
   try {
-    const db = await getDb();
-    return await db.countFromIndex('images', 'sourceId', sourceId);
+    return await getQueryPorts().countImagesBySource(sourceId);
   } catch (error) {
     throw toPersistenceError(error);
   }

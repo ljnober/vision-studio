@@ -371,4 +371,27 @@ export const enUS: DeepSame<typeof zhCN> = {
       },
     },
   },
+
+  /* —— Storage unification (T05): DeepSame mirror of zh-CN.storage —— */
+  storage: {
+    degraded: {
+      otherTab: 'Another tab is using the image library. Switched to local fallback storage (fallback area only is writable in this tab)',
+      limitedFilter: 'Fast metadata service is unavailable; combined image filtering is limited',
+      opfsUnavailable: 'Browser fast storage is unavailable. Switched to local fallback storage',
+    },
+    reconcile: {
+      invalid: 'Found {count} invalid image records. You can delete them from the notice above',
+    },
+    migration: {
+      done: 'Legacy data migration completed',
+    },
+    banner: {
+      title: 'Storage notice',
+      ariaLabel: 'Storage status',
+      migration: 'Migrating legacy data: {phase} {done}/{total}',
+      invalidCount: 'Found {count} invalid images',
+      deleteInvalid: 'Delete invalid images',
+      close: 'Dismiss storage notice',
+    },
+  },
 };

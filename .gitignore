@@ -3,6 +3,7 @@ node_modules/
 
 # build output
 dist/
+dist-*/
 dist-ssr/
 
 # 大体积第三方运行时（冻结决策 D8）：二进制不入 git，README 保留占位
@@ -32,9 +33,10 @@ Thumbs.db
 # 覆盖率
 coverage/
 
-# Playwright E2E 产物
+# Playwright E2E 产物（含分轮次诊断输出）
 playwright-report/
 test-results/
+test-results-*/
 blob-report/
 playwright/.cache/
 

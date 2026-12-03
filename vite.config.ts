@@ -18,6 +18,10 @@ export default defineConfig({
       '@persistence': fileURLToPath(new URL('./src/persistence', import.meta.url)),
     },
   },
+  optimizeDeps: {
+    /** SQLite WASM 走 worker 动态加载，预打包会改写 locateFile 路径，故排除。 */
+    exclude: ['@sqlite.org/sqlite-wasm'],
+  },
   build: {
     outDir: 'dist',
     sourcemap: false,

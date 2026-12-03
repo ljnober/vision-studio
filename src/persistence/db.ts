@@ -1,11 +1,9 @@
 /**
  * IndexedDB 数据库定义与连接管理（T03 持久化层基建）。
- * 库名 `vision-studio`，版本 1，含 5 个 object store（schema 冻结，ARCHITECTURE.md 2.3）：
- * - projects    keyPath=id  索引=updatedAt
- * - images      keyPath=id  索引=projectId、projectId_createdAt（复合）
- * - thumbs      keyPath=id  无索引
- * - models      keyPath=id  索引=projectId（记录含 bytes: ArrayBuffer）
- * - annotations keyPath=id  索引=imageId、projectId
+ * 库名 `vision-studio`，版本 4（存储统一化 T01）：
+ * - projects / imageSources / annotations / thumbs：形状与 v2 保持一致；
+ * - images / models：v4 起只存纯元数据，二进制由 OPFS / 降级 store 承载；
+ * - imageBlobs / modelBlobs：降级专用 Blob store，无索引、不参与列表查询。
  *
  * 红线（共享知识第 6 条）：本目录是全应用唯一 IndexedDB 访问入口；
  * 批量写入必须合并进单事务；写 projects 前先读改写整对象。
@@ -16,11 +14,21 @@
  * 【新增】upgrade 按 oldVersion 分版本分支；v1→v2 幂等建默认源并回填历史图片 sourceId。
  * 【修改】getDb().catch 改为 toPersistenceError 归一化（配额错误映射 QUOTA_EXCEEDED）。
  * 【不变】DB_NAME / 其余 5 个 store 与索引 / 图片 id 与 createdAt。
+ * ── 契约版本 v4.0（存储统一化 T01）─────────────────────────────────────────
+ * 【修改】DB_VERSION 2 → 4；类型拆分为纯元数据记录 + legacy 读取类型。
+ * 【新增】modelBlobs(v3) / imageBlobs(v4) 与 images 的 4 个复合索引。
+ * 【约束】versionchange 只建 store/index，不删 bytes/blob、不搬数据、不等待文件 IO。
+ * 【新增】toStorageError：OPFS/SQLite 异常归一化（不新增错误码）。
  * ─────────────────────────────────────────────────────────────────────────
  */
 import { openDB } from 'idb';
 import type { DBSchema, IDBPDatabase, IDBPTransaction, StoreNames } from 'idb';
-import { errQuotaExceeded, errStorageUnavailable, isAppErrorLike } from '@shared/errors';
+import {
+  errQuotaExceeded,
+  errStorageUnavailable,
+  errUnknown,
+  isAppErrorLike,
+} from '@shared/errors';
 import type { AppError } from '@shared/types';
 import type {
   Annotation,
@@ -39,26 +47,34 @@ import { newId, nowIso } from '@shared/utils/id';
 /** 数据库名（冻结）。 */
 export const DB_NAME = 'vision-studio';
 
-/** 数据库版本（v1.3：1 → 2；schema 变更须升版本并补 upgrade 迁移分支）。 */
-export const DB_VERSION = 2;
+/** 数据库版本（v4：纯元数据 + 降级 Blob store + 复合索引）。 */
+export const DB_VERSION = 4;
 
-/** images store 记录：图像元数据 + 原始 Blob（冻结结构）。 */
-export interface ImageRecord extends ImageAssetMeta {
-  blob: Blob;
-}
+/** images store 记录：v4 起为纯元数据，二进制挂在 OPFS / imageBlobs。 */
+export type ImageRecord = ImageAssetMeta;
 
-/** thumbs store 记录：缩略图二进制（冻结结构）。 */
+/** v2 legacy 图像记录：仅供迁移读取，不写回 store。 */
+export type LegacyImageRecord = ImageAssetMeta & { blob: Blob };
+
+/** thumbs store 记录：缩略图二进制（仍留在 IndexedDB）。 */
 export interface ThumbRecord {
   id: ImageId;
   blob: Blob;
 }
 
-/** models store 记录：模型元数据 + ONNX 二进制（冻结结构）。 */
-export interface ModelRecord extends ModelMeta {
-  bytes: ArrayBuffer;
-}
+/** models store 记录：v3 起为纯元数据，字节挂在 OPFS / modelBlobs。 */
+export type ModelRecord = ModelMeta;
 
-/** 数据库 schema 声明（idb 泛型参数；v1.3：新增 imageSources / images.sourceId）。 */
+/** v2 legacy 模型记录：仅供迁移读取，不写回 store。 */
+export type LegacyModelRecord = ModelMeta & { bytes: ArrayBuffer };
+
+/** v4 新增：IndexedDB 降级图像二进制记录（无索引）。 */
+export interface ImageBlobRecord { id: ImageId; blob: Blob; }
+
+/** v3 新增：IndexedDB 降级模型二进制记录（无索引）。 */
+export interface ModelBlobRecord { id: ModelId; blob: Blob; }
+
+/** 数据库 schema 声明（idb 泛型参数；v4 含全部 store 与复合索引）。 */
 export interface VisionStudioDB extends DBSchema {
   projects: {
     key: ProjectId;
@@ -77,6 +93,10 @@ export interface VisionStudioDB extends DBSchema {
       projectId: ProjectId;
       projectId_createdAt: [ProjectId, string];
       sourceId: ImageSourceId;
+      projectId_createdAt_id: [ProjectId, string, ImageId];
+      projectId_sourceId_createdAt: [ProjectId, ImageSourceId, string];
+      projectId_fileName: [ProjectId, string];
+      projectId_sizeBytes: [ProjectId, number];
     };
   };
   thumbs: {
@@ -92,6 +112,14 @@ export interface VisionStudioDB extends DBSchema {
     key: AnnotationId;
     value: Annotation;
     indexes: { imageId: ImageId; projectId: ProjectId };
+  };
+  imageBlobs: {
+    key: ImageId;
+    value: ImageBlobRecord;
+  };
+  modelBlobs: {
+    key: ModelId;
+    value: ModelBlobRecord;
   };
 }
 
@@ -153,23 +181,29 @@ async function backfillV2(tx: UpgradeTransaction): Promise<void> {
 /**
  * 按 oldVersion 分支执行 schema 升级。
  * idb 不会 await upgrade 回调，故本函数内部只 await idb 请求（请求串行发出，事务保持活跃）；
- * 禁止 await 定时器或普通 Promise，否则版本变更事务会自动关闭。
+ * 禁止 await 定时器、文件 IO 或普通 Promise，否则版本变更事务会自动关闭。
  */
-function runUpgrade(
+async function runUpgrade(
   db: IDBPDatabase<VisionStudioDB>,
   oldVersion: number,
   newVersion: number | null,
   tx: UpgradeTransaction,
 ): Promise<void> {
   void newVersion; // 对齐 idb upgrade 形参（noUnusedLocals / noUnusedParameters）
+
   if (oldVersion < 1) {
-    // 全新安装：原 5 个 store + 索引
+    // 全新安装：一次性建齐 v4 全部 store / index，避免后续分支重复创建
     const projects = db.createObjectStore('projects', { keyPath: 'id' });
     projects.createIndex('updatedAt', 'updatedAt');
 
     const images = db.createObjectStore('images', { keyPath: 'id' });
     images.createIndex('projectId', 'projectId');
     images.createIndex('projectId_createdAt', ['projectId', 'createdAt']);
+    images.createIndex('sourceId', 'sourceId');
+    images.createIndex('projectId_createdAt_id', ['projectId', 'createdAt', 'id']);
+    images.createIndex('projectId_sourceId_createdAt', ['projectId', 'sourceId', 'createdAt']);
+    images.createIndex('projectId_fileName', ['projectId', 'fileName']);
+    images.createIndex('projectId_sizeBytes', ['projectId', 'sizeBytes']);
 
     db.createObjectStore('thumbs', { keyPath: 'id' });
 
@@ -179,15 +213,43 @@ function runUpgrade(
     const annotations = db.createObjectStore('annotations', { keyPath: 'id' });
     annotations.createIndex('imageId', 'imageId');
     annotations.createIndex('projectId', 'projectId');
-  }
-  if (oldVersion < 2) {
-    // v1 → v2：源实体 store + 图片 sourceId 索引 + 幂等回填
+
     const sources = db.createObjectStore('imageSources', { keyPath: 'id' });
     sources.createIndex('projectId', 'projectId');
-    tx.objectStore('images').createIndex('sourceId', 'sourceId');
-    return backfillV2(tx);
+
+    db.createObjectStore('modelBlobs', { keyPath: 'id' });
+    db.createObjectStore('imageBlobs', { keyPath: 'id' });
   }
-  return Promise.resolve();
+
+  if (oldVersion < 2) {
+    // v1 → v2：源实体 store + 图片 sourceId 索引（新鲜安装已在上一分支建齐）
+    if (oldVersion >= 1) {
+      const sources = db.createObjectStore('imageSources', { keyPath: 'id' });
+      sources.createIndex('projectId', 'projectId');
+      tx.objectStore('images').createIndex('sourceId', 'sourceId');
+    }
+    // 回填只读取写 IDB 请求，不触碰文件；放在建 store/index 之后统一执行
+    await backfillV2(tx);
+  }
+
+  if (oldVersion < 3) {
+    // v2 → v3：新增降级模型 Blob store（不剥离存量 bytes，交给后台迁移任务）
+    if (oldVersion >= 1) {
+      db.createObjectStore('modelBlobs', { keyPath: 'id' });
+    }
+  }
+
+  if (oldVersion < 4) {
+    // v3 → v4：新增降级图像 Blob store + 4 个复合索引；只 createIndex，不搬数据
+    if (oldVersion >= 1) {
+      db.createObjectStore('imageBlobs', { keyPath: 'id' });
+      const images = tx.objectStore('images');
+      images.createIndex('projectId_createdAt_id', ['projectId', 'createdAt', 'id']);
+      images.createIndex('projectId_sourceId_createdAt', ['projectId', 'sourceId', 'createdAt']);
+      images.createIndex('projectId_fileName', ['projectId', 'fileName']);
+      images.createIndex('projectId_sizeBytes', ['projectId', 'sizeBytes']);
+    }
+  }
 }
 
 /**
@@ -233,4 +295,66 @@ export function toPersistenceError(error: unknown): AppError {
     return errQuotaExceeded(message);
   }
   return errStorageUnavailable(message);
+}
+
+/** SAHPool 池被其它标签占用时的 detail 标记（共享知识第 6 条约定）。 */
+const SAHPOOL_CONFLICT = 'SAHPOOL_CONFLICT';
+
+/** SQLite WASM / SAH VFS 不可用时的 detail 标记。 */
+const SQLITE_UNAVAILABLE = 'SQLITE_UNAVAILABLE';
+
+/**
+ * 识别 OPFS/SQLite 底层异常的降级原因；返回 null 表示归为 UNKNOWN。
+ * 兼容 worker 回传的 'sahpool-conflict' / 'sqlite-unavailable' 与原生错误文案。
+ */
+function detectStorageMarker(name: string, message: string): string | null {
+  const text = `${name} ${message}`.toLowerCase();
+  if (
+    text.includes('sahpool_conflict') ||
+    text.includes('sahpool-conflict') ||
+    (text.includes('sahpool') && (
+      text.includes('lock') || text.includes('busy') ||
+      text.includes('occupied') || text.includes('in use')
+    ))
+  ) {
+    return SAHPOOL_CONFLICT;
+  }
+  if (
+    text.includes('sqlite_unavailable') ||
+    text.includes('sqlite-unavailable') ||
+    (text.includes('sqlite') && (
+      text.includes('unavailable') || text.includes('not available') ||
+      text.includes('failed to load')
+    ))
+  ) {
+    return SQLITE_UNAVAILABLE;
+  }
+  return null;
+}
+
+/**
+ * 将 OPFS / SQLite WASM 异常归一化为 AppError（新增出口，不改动 toPersistenceError）：
+ * - 已是 AppError 形状 → 原样透传；
+ * - 配额异常 → QUOTA_EXCEEDED；
+ * - SAHPool 锁冲突 / SQLite 不可用 → STORAGE_UNAVAILABLE，detail 固定为对应标记；
+ * - 其余 → UNKNOWN。
+ */
+export function toStorageError(error: unknown): AppError {
+  if (isAppErrorLike(error)) {
+    return error;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  const name = error instanceof Error ? error.name : '';
+  if (
+    name === 'QuotaExceededError' ||
+    name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    message.toLowerCase().includes('quota exceeded')
+  ) {
+    return errQuotaExceeded(message);
+  }
+  const marker = detectStorageMarker(name, message);
+  if (marker !== null) {
+    return errStorageUnavailable(marker);
+  }
+  return errUnknown(message);
 }

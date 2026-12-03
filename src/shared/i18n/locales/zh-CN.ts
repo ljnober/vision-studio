@@ -379,4 +379,29 @@ export const zhCN = {
       },
     },
   },
+
+  /* —— 存储统一化（T05 新增；不改上方 ❄ 冻结清单与冻结可访问名） —— */
+  storage: {
+    degraded: {
+      otherTab: '另一个标签页正在使用图像库，已切换为本地降级存储（本标签仅降级区可读写）',
+      limitedFilter: '高速元数据服务不可用，图像组合筛选能力受限',
+      opfsUnavailable: '浏览器高速存储不可用，已切换为本地降级存储',
+    },
+    reconcile: {
+      invalid: '发现 {count} 张失效图像记录，可在顶部提示中手动删除',
+    },
+    migration: {
+      done: '历史数据迁移已完成',
+    },
+    banner: {
+      title: '存储空间提示',
+      // aria-label 固定为「存储空间状态」（T05 新值，不占用冻结可访问名）
+      ariaLabel: '存储空间状态',
+      migration: '正在迁移历史数据：{phase} {done}/{total}',
+      invalidCount: '发现 {count} 张失效图像',
+      deleteInvalid: '删除失效图像',
+      // 刻意不同于 common.close='关闭'，避免抢占灯箱/预览的冻结可访问名
+      close: '关闭存储提示',
+    },
+  },
 } as const;

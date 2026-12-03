@@ -7,6 +7,7 @@
  */
 import { errInvalidParams, errProjectNotFound } from '@shared/errors';
 import type {
+  ImageAssetMeta,
   ImageId,
   ImageSource,
   ImageSourceId,
@@ -15,6 +16,8 @@ import type {
 } from '@shared/types';
 import { newId, nowIso } from '@shared/utils/id';
 import { getDb, toPersistenceError } from './db';
+import { deleteSourceImagesCascade } from './deletion';
+import { getQueryPorts } from './ports';
 
 /**
  * 校验源名称：去首尾空白后不得为空（空名 → AppError{code:'INVALID_PARAMS'}）。
@@ -147,56 +150,36 @@ export async function renameSource(id: ImageSourceId, name: string): Promise<Ima
 }
 
 /**
- * 单事务级联删除图像源：imageSources + images + thumbs + annotations 四 store。
- * 游标遍历该源全部图片，逐张删除其缩略图与全部标注（imageId 索引），再删图片与源本体。
+ * 级联删除图像源（冻结签名不变）：委托 T04 删除编排，按
+ * 「文件 → 元数据 → IDB(thumbs/annotations/images/source)」顺序分批清理。
  * 返回被删图片 id 数组，供上层清理 imageStore.selectedId / pipeline 显式输入。
- * 默认源拒绝删除；源不存在 → AppError{code:'INVALID_PARAMS'}。
+ * 源不存在 / 默认源删除仍抛 AppError{code:'INVALID_PARAMS'}（校验在编排层完成）。
  */
 export async function deleteSourceCascade(id: ImageSourceId): Promise<{ imageIds: ImageId[] }> {
   try {
-    const db = await getDb();
-    const tx = db.transaction(['imageSources', 'images', 'thumbs', 'annotations'], 'readwrite');
-    const sources = tx.objectStore('imageSources');
-    const images = tx.objectStore('images');
-    const thumbs = tx.objectStore('thumbs');
-    const annotations = tx.objectStore('annotations');
-
-    const source = await sources.get(id);
-    if (source === undefined) {
-      await tx.done;
-      throw errInvalidParams(`图像源不存在（id=${id}）`);
-    }
-    if (source.isDefault) {
-      await tx.done;
-      throw errInvalidParams(`默认图像源不可删除（id=${id}）`);
-    }
-
-    // 该源全部图片：游标删除，同时清理缩略图与该图全部标注（均在同一事务内）
-    const imageIds: ImageId[] = [];
-    let imageCursor = await images.index('sourceId').openCursor(id);
-    while (imageCursor !== null) {
-      const imageId = imageCursor.value.id;
-      imageIds.push(imageId);
-      await thumbs.delete(imageId);
-      let annotationCursor = await annotations.index('imageId').openCursor(imageId);
-      while (annotationCursor !== null) {
-        await annotationCursor.delete();
-        annotationCursor = await annotationCursor.continue();
-      }
-      await imageCursor.delete();
-      imageCursor = await imageCursor.continue();
-    }
-
-    await sources.delete(id);
-    await tx.done;
-    return { imageIds };
+    return await deleteSourceImagesCascade(id);
   } catch (error) {
     throw toPersistenceError(error);
   }
 }
 
 /**
- * 某源下全部图像元数据与计数：实现在 imageDb（images.sourceId 索引的唯一读取方），
- * 此处仅 re-export，避免两处实现漂移。契约签名见 contracts/persistence.ts。
+ * 某源下全部图像元数据：委托 QueryPorts（SQLite 主源 / IDB 降级源），
+ * 全量语义与 createdAt 降序由端口实现保证。契约签名见 contracts/persistence.ts。
  */
-export { countImagesBySource, listImagesBySource } from './imageDb';
+export async function listImagesBySource(sourceId: ImageSourceId): Promise<ImageAssetMeta[]> {
+  try {
+    return await getQueryPorts().listImageMetasBySource(sourceId);
+  } catch (error) {
+    throw toPersistenceError(error);
+  }
+}
+
+/** 某源下图像计数：委托 QueryPorts，与 listImagesBySource 保持同一元数据源。 */
+export async function countImagesBySource(sourceId: ImageSourceId): Promise<number> {
+  try {
+    return await getQueryPorts().countImagesBySource(sourceId);
+  } catch (error) {
+    throw toPersistenceError(error);
+  }
+}

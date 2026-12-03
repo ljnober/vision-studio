@@ -1,0 +1,177 @@
+%% VisionStudio 存储统一化 —— 7 个关键流程时序图
+%% 来源：docs/ARCHITECTURE-storage-unification.md §4
+%% 说明：采用带后缀的新文件，避免覆盖 v1.3 源增量架构的 sequence-diagram.mermaid。
+%% Mermaid 单文件约定：以下每段 sequenceDiagram 为独立图；渲染时可单独摘取。
+
+%% ===== ① 上传图片（P0）=====
+sequenceDiagram
+    autonumber
+    participant U as useImageStore
+    participant P as imageDb.putImage
+    participant T as thumbnail.createThumb
+    participant B as getBinaryPorts
+    participant Q as getQueryPorts
+    participant ID as IndexedDB thumbs
+    participant CW as capabilities
+    U->>CW: assertPrimaryWritable() / writableOnFallback 判定
+    P->>P: assertImageSupported + measureImage
+    P->>T: createThumb(file)
+    T-->>P: {blob, thumbWidth, thumbHeight}
+    P->>B: putImageBlob(id, file.stream(), file.size)
+    alt 主路径 OPFS 写失败
+        B->>B: abort() + 删除 part
+        B-->>P: AppError(QUOTA_EXCEEDED / STORAGE_UNAVAILABLE)
+        P-->>U: throw AppError（无元数据）
+    else 写入成功（含降级 store）
+        B-->>P: void
+        P->>Q: upsertImageMetas([meta]) 批量单事务
+        Q-->>P: void
+        P->>ID: thumbs.put({id, blob}) 单事务
+        ID-->>P: void
+        P-->>U: ImageAssetMeta
+    end
+
+%% ===== ② 内置模型流式下载（P0）=====
+sequenceDiagram
+    autonumber
+    participant UI as 参数面板
+    participant D as ensureBuiltinModel
+    participant ID as IDB models(纯元数据)
+    participant S as saveBuiltinModelStream
+    participant B as getBinaryPorts
+    UI->>D: ensureBuiltinModel(spec, signal, onProgress)
+    D->>ID: getModelMeta(spec.id)
+    alt 命中缓存
+        ID-->>D: cached meta
+        D->>UI: onProgress(1) + {meta, downloaded:false}
+    else 未命中
+        D->>D: fetch(builtinModelUrl(spec), {signal})
+        D->>S: saveBuiltinModelStream({spec, body, expectedBytes, onProgress, signal})
+        loop 每个 chunk
+            S->>B: putModelBytes(id, body, expected, onChunk, signal)
+            B->>B: 分块写 tmp / 目标文件；onChunk(received)
+            B-->>S: received
+            S->>UI: onProgress(min(0.99, received/total))
+        end
+        alt 体积>500MB / 偏差>10% / 取消
+            S->>B: deleteModelBytes(id) 清理
+            S-->>D: AppError(FILE_TOO_LARGE / INVALID_PARAMS) 或 AbortError
+        else 校验通过
+            S->>ID: put(models 纯元数据，id=spec.id)
+            S->>UI: onProgress(1)
+            S-->>D: meta
+            D-->>UI: {meta, downloaded:true}
+        end
+    end
+
+%% ===== ③ 组合查询分页（P0）=====
+sequenceDiagram
+    autonumber
+    participant C as 调用方(内部/后续UI)
+    participant Q as imageQuery.queryImages
+    participant CL as SqliteClient
+    participant W as sqlite.worker
+    participant ID as IDB 复合索引
+    C->>Q: queryImages({filter, sortBy, sortDir, cursor, limit=200})
+    Q->>Q: 读取 capabilities.metadata
+    alt metadata=sqlite
+        Q->>CL: send({type:'query', req})
+        CL->>W: postMessage
+        W->>W: 参数化 SQL + 覆盖索引 + keyset + LIMIT 200
+        W-->>CL: {rows(当前页元数据), nextCursor}
+        CL-->>Q: ImageQueryPage
+    else metadata=indexeddb（降级）
+        Q->>ID: 复合索引游标 + lowerBound(cursor) + 内存过滤/排序
+        ID-->>Q: ImageQueryPage（同结构）
+    end
+    Q-->>C: 仅当前页元数据，无二进制
+
+%% ===== ④ 删除单图 / 源 / 项目（P0）=====
+sequenceDiagram
+    autonumber
+    participant U as 上层(store)
+    participant D as deletion.ts
+    participant B as getBinaryPorts
+    participant Q as getQueryPorts
+    participant ID as IDB thumbs/annotations/models
+    U->>D: deleteImageCascade(id) / deleteSourceImagesCascade / deleteProjectCascade
+    loop 每批 ≤200 个 id
+        D->>B: deleteImageBlob(id) + deleteModelBytes(id)（幂等）
+        B-->>D: void
+        D->>Q: deleteImageMetas(ids) 或 deleteBySource/Project
+        Q-->>D: 被删 id 列表
+        D->>ID: 单事务删 thumbs/annotations/models/imageSources/projects
+        ID-->>D: void
+    end
+    Note over D: 失败重试安全：所有删除忽略不存在；<br/>残留交给启动对账，不抛 IMAGE_NOT_FOUND
+    D-->>U: void / {imageIds}
+
+%% ===== ⑤ 迁移续跑（P0）=====
+sequenceDiagram
+    autonumber
+    participant A as App.bootstrapStorage
+    participant M as migration.ts
+    participant LS as localStorage marker
+    participant DB as IndexedDB v2→v4
+    participant B as getBinaryPorts
+    participant Q as getQueryPorts
+    A->>M: resumeMigrationIfNeeded({onProgress})
+    M->>LS: 读 MIGRATION_MARKER_KEY
+    alt marker.phase=done 且 schema=4
+        M-->>A: 跳过
+    else 需续跑
+        M->>DB: 打开 DB（versionchange 建 store/index，不搬数据）
+        loop models 每批 200，按 id > lastId
+            M->>B: putModelBytes(id, blob.stream(), size)
+            M->>DB: 重写 models 记录剥离 bytes（单事务）
+            M->>LS: 更新 marker{phase:'models', lastId, done}
+        end
+        loop images 每批 200，按 id > lastId
+            M->>B: putImageBlob(id, blob, size)
+            M->>Q: upsertImageMetas([纯元数据])（SQLite 可用时）
+            M->>DB: 剥离/删除 legacy images.blob（单事务）
+            M->>LS: 更新 marker{phase:'images', lastId, done}
+            M->>A: onProgress(phase, done, total) 让出主线程
+        end
+        M->>LS: marker.phase='done'
+        M->>A: emitStorageNotice({key:'storage.migration.done', once:true})
+    end
+    Note over M,Q: 迁移期间新写入直接落新架构；<br/>目标 id 已存在则跳过，保证幂等
+
+%% ===== ⑥ 启动对账（P1）=====
+sequenceDiagram
+    autonumber
+    participant A as App.bootstrapStorage
+    participant R as reconcile.ts
+    participant B as getBinaryPorts
+    participant Q as getQueryPorts
+    participant N as onStorageNotice
+    A->>R: reconcileStorage()（后台，不阻断）
+    R->>B: listOpfsImageIds() + listOpfsModelIds()
+    R->>Q: listImageIdsByProject / listInvalidImageIds（元数据 id 集合）
+    R->>R: 差集计算
+    alt 有文件无记录（孤儿文件）
+        R->>B: deleteImageBlob(id) / deleteModelBytes(id)
+    else 有记录无文件
+        R->>Q: markInvalid(ids, true)（SQLite images.invalid=1）
+        R->>N: emitStorageNotice('storage.reconcile.invalid', once, {count})
+    end
+    R-->>A: ReconcileResult
+
+%% ===== ⑦ 第二标签页冲突（P0，Q1/Q2 裁决）=====
+sequenceDiagram
+    autonumber
+    participant T2 as 第二标签页
+    participant C as capabilities.detectCapabilities
+    participant V as sqlite.worker installSAHPool
+    participant S as storageStatusStore
+    participant UI as StorageStatusBanner
+    T2->>C: bootstrapStorage()
+    C->>C: Phase1：安全上下文 + OPFS 可写 → binary=opfs
+    T2->>V: 首次查询 → open → installOpfsSAHPoolVfs()
+    V-->>C: unavailable{reason:'sahpool-conflict'}（池被第一标签占用）
+    C->>C: binary=indexeddb, metadata=indexeddb<br/>writableOnPrimary=false, writableOnFallback=true
+    C->>S: onCapabilityChange → setCapability
+    S->>UI: banner 显示「另一个标签页正在使用图像库」
+    S->>S: pushNotice(once) → toast（非阻断）
+    T2->>T2: 后续写：assertPrimaryWritable() 抛错；<br/>降级 store 读写仍开放（IndexedDB 多标签安全）

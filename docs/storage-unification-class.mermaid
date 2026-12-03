@@ -1,0 +1,145 @@
+%% VisionStudio 存储统一化 —— 类图（来源：docs/ARCHITECTURE-storage-unification.md §3.7）
+%% 说明：采用带后缀的新文件，避免覆盖 v1.3 源增量架构的 class-diagram.mermaid。
+classDiagram
+    class BinaryPorts {
+        <<interface>>
+        +putImageBlob(id, data, size) Promise~void~
+        +getImageBlob(id) Promise~Blob~
+        +hasImageBlob(id) Promise~boolean~
+        +deleteImageBlob(id) Promise~void~
+        +putModelBytes(id, body, expected, onChunk, signal) Promise~number~
+        +getModelBytes(id) Promise~Uint8Array~
+        +deleteModelBytes(id) Promise~void~
+        +listFallbackImageIds() Promise~string[]~
+        +listFallbackModelIds() Promise~string[]~
+        +promoteFallbackImage(id) Promise~void~
+        +promoteFallbackModel(id) Promise~void~
+        +listOpfsImageIds() Promise~string[]~
+        +listOpfsModelIds() Promise~string[]~
+    }
+    class OpfsBinaryAdapter {
+        -FileSystemDirectoryHandle root
+        +putImageBlob(id, data, size) Promise~void~
+        +writeStreamToOpfs(path, body, onChunk) Promise~number~
+        +readOpfsBlob(path) Promise~Blob~
+        +readOpfsBytes(path) Promise~Uint8Array~
+        +removeOpfs(path) Promise~void~
+        +listOpfsIds(dir) Promise~string[]~
+    }
+    class IdbBinaryAdapter {
+        +putImageBlob(id, data, size) Promise~void~
+        +readFallback(id) Promise~Blob~
+        +deleteImageBlob(id) Promise~void~
+    }
+    class QueryPorts {
+        <<interface>>
+        +upsertImageMetas(rows) Promise~void~
+        +getImageMeta(id) Promise~ImageAssetMeta~
+        +listImageMetas(projectId) Promise~ImageAssetMeta[]~
+        +listImageMetasBySource(sourceId) Promise~ImageAssetMeta[]~
+        +queryImages(req) Promise~ImageQueryPage~
+        +deleteImageMetas(ids) Promise~void~
+        +markInvalid(ids, invalid) Promise~void~
+        +listInvalidImageIds() Promise~string[]~
+    }
+    class SqliteQueryPorts {
+        -SqliteClient client
+        +queryImages(req) Promise~ImageQueryPage~
+        +upsertImageMetas(rows) Promise~void~
+    }
+    class IdbQueryPorts {
+        +queryImages(req) Promise~ImageQueryPage~
+        +upsertImageMetas(rows) Promise~void~
+    }
+    class SqliteClient {
+        -Worker worker
+        -Map pending
+        +open() Promise~OpenResult~
+        +send(req) Promise~T~
+        +terminate() void
+    }
+    class SqliteWorker {
+        -OpfsSAHPoolDb db
+        +onOpen() void
+        +onQuery(req) SqlResponse
+        +onUpsert(req) SqlResponse
+    }
+    class CapabilityStatus {
+        +BinaryBackend binary
+        +MetadataBackend metadata
+        +DegradationReason reason
+        +boolean writableOnPrimary
+        +boolean writableOnFallback
+        +string noticeKey
+    }
+    class Capabilities {
+        +detectCapabilities() Promise~CapabilityStatus~
+        +getCapabilities() CapabilityStatus
+        +assertPrimaryWritable() void
+        +applySqliteProbe(result) void
+        +onCapabilityChange(cb) Function
+    }
+    class MigrationService {
+        +startMigration(opts) Promise~MigrationProgress~
+        +resumeMigrationIfNeeded(opts) Promise~void~
+        +getMigrationProgress() MigrationProgress
+        -MigrationMarker marker
+    }
+    class ReconcileService {
+        +reconcileStorage(opts) Promise~ReconcileResult~
+    }
+    class DeletionService {
+        +deleteImageCascade(id) Promise~void~
+        +deleteSourceImagesCascade(id) Promise~ImageId[]~
+        +deleteProjectCascade(id) Promise~void~
+    }
+    class StorageStatusStore {
+        +CapabilityStatus capability
+        +MigrationProgress migration
+        +number invalidCount
+        +StorageNotice notice
+        +setCapability(s) void
+        +setMigration(p) void
+        +pushNotice(n) void
+    }
+    class StorageStatusBanner {
+        +render() JSX
+    }
+    class Bootstrap {
+        +bootstrapStorage() Promise~void~
+    }
+    class StorageNotice {
+        +string key
+        +boolean once
+        +string severity
+        +object params
+    }
+    class MigrationMarker {
+        +number schema
+        +string phase
+        +string lastId
+        +number done
+        +number total
+        +string updatedAt
+    }
+    BinaryPorts <|.. OpfsBinaryAdapter
+    BinaryPorts <|.. IdbBinaryAdapter
+    QueryPorts <|.. SqliteQueryPorts
+    QueryPorts <|.. IdbQueryPorts
+    SqliteQueryPorts --> SqliteClient
+    SqliteClient --> SqliteWorker : postMessage
+    Capabilities --> CapabilityStatus : produces
+    MigrationService --> BinaryPorts
+    MigrationService --> QueryPorts
+    MigrationService --> MigrationMarker
+    ReconcileService --> BinaryPorts
+    ReconcileService --> QueryPorts
+    DeletionService --> BinaryPorts
+    DeletionService --> QueryPorts
+    Bootstrap --> Capabilities
+    Bootstrap --> MigrationService
+    Bootstrap --> ReconcileService
+    Bootstrap --> StorageStatusStore
+    StorageStatusStore --> CapabilityStatus
+    StorageStatusStore --> StorageNotice
+    StorageStatusBanner --> StorageStatusStore

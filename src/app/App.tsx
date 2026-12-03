@@ -21,7 +21,9 @@ import ConfirmDialog from '@shared/components/ConfirmDialog';
 import { useUiStore } from '@shared/stores/uiStore';
 import { useSettingsStore } from '@shared/stores/settingsStore';
 import { MESSAGES } from '@shared/constants/messages';
+import { bootstrapStorage } from '@persistence';
 import { useProjectStore } from '../features/projects/useProjectStore';
+import StorageStatusBanner from '../features/storage/StorageStatusBanner';
 
 /** 解析实际模式：'system' 跟随 matchMedia（本期 UI 不产生该值，类型兼容保留）。 */
 function useResolvedMode(): 'light' | 'dark' {
@@ -87,6 +89,15 @@ function useOfflineWatcher(): void {
 
 /** 外壳骨架：顶栏 + 侧栏 + 路由内容 + 全局浮层（纵向布局撑满视口）。 */
 function AppShell(): JSX.Element {
+  /**
+   * 存储统一化一次性启动（bootstrap 自身幂等）：同步注册端口以消除与
+   * useProjectStore.init() 的 getQueryPorts() 竞态，随后异步探测/后台迁移。
+   * 放在其余 hook 之前，确保首次读取存储时端口已就绪。
+   */
+  useEffect(() => {
+    void bootstrapStorage();
+  }, []);
+
   useOfflineWatcher();
   useDocumentLang();
 
@@ -103,6 +114,7 @@ function AppShell(): JSX.Element {
 
   return (
     <Stack sx={{ height: '100vh', overflow: 'hidden' }}>
+      <StorageStatusBanner />
       <AppBar />
       {/*
        * 顶栏独占一行；其下的工作区让侧栏与主内容并排，共享剩余高度。

@@ -14,6 +14,8 @@ import type {
 } from '@shared/types';
 import { newId, nowIso } from '@shared/utils/id';
 import { getDb, toPersistenceError } from './db';
+import { deleteProjectCascade } from './deletion';
+import { getQueryPorts } from './ports';
 
 /**
  * 创建项目：labels 初始化为 DEFAULT_PROJECT_LABELS（['目标']），graph 为空图，stats 归零。
@@ -176,51 +178,13 @@ async function writeGraph(projectId: ProjectId, graph: PipelineGraph): Promise<v
 }
 
 /**
- * 级联删除项目：图像 + 缩略图 + 标注 + 模型 + 项目本体，全部合并进单事务。
- * 项目不存在时幂等结束（不抛错），便于删除竞态与重复操作兜底。
+ * 级联删除项目（冻结签名不变）：委托 T04 删除编排，按
+ * 「图像文件 → 图像元数据 → IDB 残留 → 模型文件/元数据 → 图像源 → 项目本体」顺序清理。
+ * 图像按 ≤200 分批；项目不存在时幂等结束（不抛错），便于删除竞态与重复操作兜底。
  */
 export async function deleteProject(id: ProjectId): Promise<void> {
   try {
-    const db = await getDb();
-    const tx = db.transaction(
-      ['projects', 'imageSources', 'images', 'thumbs', 'annotations', 'models'],
-      'readwrite',
-    );
-    const projects = tx.objectStore('projects');
-    const imageSources = tx.objectStore('imageSources');
-    const images = tx.objectStore('images');
-    const thumbs = tx.objectStore('thumbs');
-    const annotations = tx.objectStore('annotations');
-    const models = tx.objectStore('models');
-
-    // 该项目全部图像及其缩略图（逐条游标删除，均在同一事务内）
-    let imageCursor = await images.index('projectId').openCursor(id);
-    while (imageCursor !== null) {
-      thumbs.delete(imageCursor.value.id);
-      await imageCursor.delete();
-      imageCursor = await imageCursor.continue();
-    }
-    // 该项目全部标注
-    let annotationCursor = await annotations.index('projectId').openCursor(id);
-    while (annotationCursor !== null) {
-      await annotationCursor.delete();
-      annotationCursor = await annotationCursor.continue();
-    }
-    // 该项目全部模型（二进制随记录一并删除）
-    let modelCursor = await models.index('projectId').openCursor(id);
-    while (modelCursor !== null) {
-      await modelCursor.delete();
-      modelCursor = await modelCursor.continue();
-    }
-    // 该项目全部图像源（v1.3：随项目一并删除）
-    let sourceCursor = await imageSources.index('projectId').openCursor(id);
-    while (sourceCursor !== null) {
-      await sourceCursor.delete();
-      sourceCursor = await sourceCursor.continue();
-    }
-    // 项目本体（幂等：不存在时 delete 为空操作）
-    await projects.delete(id);
-    await tx.done;
+    await deleteProjectCascade(id);
   } catch (error) {
     throw toPersistenceError(error);
   }
@@ -234,8 +198,9 @@ export async function deleteProject(id: ProjectId): Promise<void> {
 export async function refreshStats(projectId: ProjectId): Promise<ProjectStats> {
   try {
     const db = await getDb();
+    // 图像计数走 QueryPorts（与当前元数据源一致）；标注与模型元数据始终只在 IDB
     const [imageCount, annotationCount, modelCount] = await Promise.all([
-      db.countFromIndex('images', 'projectId', projectId),
+      getQueryPorts().countImages(projectId),
       db.countFromIndex('annotations', 'projectId', projectId),
       db.countFromIndex('models', 'projectId', projectId),
     ]);

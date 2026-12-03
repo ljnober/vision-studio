@@ -6,7 +6,7 @@
   "description": "VisionStudio：浏览器端节点式视觉工具流与 AI 推理标注平台",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/copy-vendor-assets.mjs && node scripts/copy-ort-wasm.mjs && tsc --noEmit && vite build",
+    "build": "node scripts/copy-sqlite-wasm.mjs && node scripts/copy-vendor-assets.mjs && node scripts/copy-ort-wasm.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
@@ -21,6 +21,7 @@
     "@emotion/styled": "^11.13.0",
     "@mui/icons-material": "^5.16.7",
     "@mui/material": "^5.16.7",
+    "@sqlite.org/sqlite-wasm": "^3.54.1-build1",
     "idb": "^8.0.0",
     "nanoid": "^5.0.7",
     "onnxruntime-web": "^1.19.0",
