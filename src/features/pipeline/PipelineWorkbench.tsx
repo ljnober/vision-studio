@@ -32,11 +32,16 @@ import type { NodeId } from '@shared/types';
 import { usePipelineStore } from './usePipelineStore';
 import { nodeTitle } from './nodeTitle';
 import { useProjectStore } from '../projects/useProjectStore';
+import { useImageStore } from '../images/useImageStore';
+import { useSourceStore } from '../images/useSourceStore';
 import Toolbar from './Toolbar';
 import ParamPanel from './ParamPanel';
 import PreviewDialog from './PreviewDialog';
 import ToolPalette from './ToolPalette';
 import FlowCanvas from './FlowCanvas';
+import { useBatchRunController } from './useBatchRunController';
+import BatchRunBar from './BatchRunBar';
+import ImageGalleryStrip from './ImageGalleryStrip';
 
 /** 画布层派发预览请求的自定义事件名（点击节点卡片放大预览）。 */
 const PREVIEW_EVENT = 'vs:pipeline:preview';
@@ -65,10 +70,17 @@ export default function PipelineWorkbench(): JSX.Element {
   const { nodes, selectedNodeId, states } = usePipelineStore(
     useShallow((s) => ({ nodes: s.nodes, selectedNodeId: s.selectedNodeId, states: s.states })),
   );
+  // gallery 列表口径：显式运行源 > sourceStore 当前源 > 不过滤（与 RunInputSelector 一致）
+  const imageList = useImageStore((s) => s.images);
+  const pipelineInputSourceId = usePipelineStore((s) => s.inputSourceId);
+  const sourceCurrentSourceId = useSourceStore((s) => s.currentSourceId);
   // 订阅 locale：nodeTitle 经 tools 字典解析，语言切换时预览条 alt 同步刷新
   useTranslation();
 
   const [previewNodeId, setPreviewNodeId] = useState<NodeId | null>(null);
+
+  // 批量运行 driver：控制条与 gallery 的共享动作入口（状态经 useBatchRunStore 解耦）
+  const batchRun = useBatchRunController();
 
   /** 底部预览条条目：有预览图的节点（按画布节点顺序）。 */
   const previewStrip = useMemo(() => {
@@ -95,6 +107,15 @@ export default function PipelineWorkbench(): JSX.Element {
       window.removeEventListener(PREVIEW_EVENT, handler);
     };
   }, []);
+
+  /**
+   * gallery 列表总数（BatchRunBar 进度分母与空态判定的口径）：
+   * 与 ImageGalleryStrip 内部一致的源过滤（显式源 > sourceStore 当前源 > 不过滤）。
+   */
+  const batchRunList = useMemo(() => {
+    const effectiveSourceId = pipelineInputSourceId ?? sourceCurrentSourceId;
+    return effectiveSourceId === null ? imageList : imageList.filter((img) => img.sourceId === effectiveSourceId);
+  }, [imageList, pipelineInputSourceId, sourceCurrentSourceId]);
 
   /* —— 无项目：引导创建/选择项目 —— */
   if (currentId === null) {
@@ -219,6 +240,10 @@ export default function PipelineWorkbench(): JSX.Element {
       )}
 
       <PreviewDialog nodeId={previewNodeId} onClose={() => setPreviewNodeId(null)} />
+
+      {/* 播放器式批量运行：控制条在上、图像 gallery 在下（页面最底部） */}
+      <BatchRunBar actions={batchRun} total={batchRunList.length} />
+      <ImageGalleryStrip actions={batchRun} />
     </Box>
   );
 }

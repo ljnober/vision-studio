@@ -196,6 +196,26 @@ export const zhCN = {
     addLabelRow: '添加标签',
     deleteLabelRow: '删除标签项',
     labelPlaceholder: '类别 {index}',
+    /* —— 播放器式批量运行（gallery 功能新增，不占用上方 ❄ 冻结清单） —— */
+    gallery: {
+      stripTitle: '图像播放器',
+      stripEmpty: '当前图像源暂无图片',
+      progress: '{current} / {total}',
+      firstAria: '运行到第一张',
+      lastAria: '运行到最后一张',
+      prevAria: '上一张',
+      nextAria: '下一张',
+      playAria: '运行当前图像',
+      pauseAria: '暂停批量运行',
+      resumeAria: '继续批量运行',
+      stopAria: '停止批量运行',
+      loopAria: '连续运行',
+      cellAria: '运行图像 {name}',
+      cellDoneAria: '运行图像 {name}（已完成）',
+      cellRunningAria: '运行图像 {name}（运行中）',
+      runningTip: '批量运行中',
+      pausedTip: '批量运行已暂停',
+    },
   },
 
   annotate: {

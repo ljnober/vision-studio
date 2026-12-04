@@ -190,6 +190,26 @@ export const enUS: DeepSame<typeof zhCN> = {
     addLabelRow: 'Add label',
     deleteLabelRow: 'Remove this label',
     labelPlaceholder: 'Class {index}',
+    /* —— Player-style batch run (gallery feature) —— */
+    gallery: {
+      stripTitle: 'Image player',
+      stripEmpty: 'No images in the current source',
+      progress: '{current} / {total}',
+      firstAria: 'Run to the first image',
+      lastAria: 'Run to the last image',
+      prevAria: 'Previous image',
+      nextAria: 'Next image',
+      playAria: 'Run current image',
+      pauseAria: 'Pause batch run',
+      resumeAria: 'Resume batch run',
+      stopAria: 'Stop batch run',
+      loopAria: 'Continuous run',
+      cellAria: 'Run image {name}',
+      cellDoneAria: 'Run image {name} (done)',
+      cellRunningAria: 'Run image {name} (running)',
+      runningTip: 'Batch run in progress',
+      pausedTip: 'Batch run paused',
+    },
   },
 
   annotate: {
