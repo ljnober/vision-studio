@@ -30,6 +30,7 @@ import { MESSAGES } from '@shared/constants/messages';
 import { useUiStore } from '@shared/stores/uiStore';
 import type { ImageId, NodeId, NodeRunState } from '@shared/types';
 import { usePipelineStore, isStaleNodeResult, snapshotNodeGenerations } from './usePipelineStore';
+import { flattenGraph } from './subgraph';
 import { useImageStore } from '../images/useImageStore';
 import { useSourceStore } from '../images/useSourceStore';
 import { useBatchRunStore, type BatchStopReason } from './useBatchRunStore';
@@ -98,9 +99,10 @@ export function useBatchRunController(): {
    */
   const runOnce = useCallback(
     async (imageId: ImageId): Promise<boolean> => {
-      // 每次迭代重新组装图与代次快照：跑的始终是当下最新画布（任务约定）
+      // 每次迭代重新组装图与代次快照：跑的始终是当下最新画布（任务约定）。
+      // v1.5：组装时展平子图锚点（引擎只认平铺的工具块图）。
       const snapshot = usePipelineStore.getState();
-      const graph = { nodes: [...snapshot.nodes], edges: [...snapshot.edges] };
+      const graph = flattenGraph({ nodes: [...snapshot.nodes], edges: [...snapshot.edges] });
       setBusy(true);
       setRunning(true);
       // 显式登记本次运行的输入图像 id（R-03 overlay 坐标参考系），与引擎实参严格一致

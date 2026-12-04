@@ -19,6 +19,8 @@
  */
 import { Fragment, memo, useCallback } from 'react';
 import { Box, Chip, Tooltip, Typography } from '@mui/material';
+import AccountTreeOutlined from '@mui/icons-material/AccountTreeOutlined';
+import OpenInNewOutlined from '@mui/icons-material/OpenInNewOutlined';
 import { Handle, Position } from 'reactflow';
 import type { NodeProps } from 'reactflow';
 import { getTool } from '@domain/tools';
@@ -74,6 +76,9 @@ export interface NodeCardData {
   node: PipelineNode;
   /** 运行态快照；缺省视为 idle（尚未运行）。 */
   runState?: NodeRunState;
+  /** 【v1.5】子图锚点专用：内部节点数与进入子图的回调（双击/按钮进入 Tab）。 */
+  subgraphChildCount?: number;
+  onEnterSubgraph?: (id: NodeId) => void;
 }
 
 /** 兜底元信息（工具块未注册时的最小可展示内容）。 */
@@ -109,8 +114,9 @@ const portLabelSx = {
  * @param selected React Flow 选中态（点击节点后为 true）
  */
 function NodeCardComponent({ data, selected }: NodeProps<NodeCardData>): JSX.Element {
-  const { node, runState } = data;
+  const { node, runState, subgraphChildCount, onEnterSubgraph } = data;
   const meta = readMeta(node);
+  const isSubgraphAnchor = node.kind === 'subgraph';
   const status: NodeRunStatus = runState?.status ?? 'idle';
   const previewUrl = runState?.previewUrl;
   const { t } = useTranslation();
@@ -124,8 +130,10 @@ function NodeCardComponent({ data, selected }: NodeProps<NodeCardData>): JSX.Ele
   const resultCount = countFromRunState(runState);
 
   // 标题口径：用户别名 > tools 字典/注册表标题 > 兜底「未知工具块」
-  const registryTitle =
-    meta.title.length > 0
+  // 子图锚点：别名/元数据标题（创建时已写入 title），缺省回落「子图」
+  const registryTitle = isSubgraphAnchor
+    ? t('pipeline.subgraph.title')
+    : meta.title.length > 0
       ? toolText(node.kind, 'name', meta.title)
       : t('common.unknownTool');
   const title = nodeTitle(node, registryTitle);
@@ -138,6 +146,18 @@ function NodeCardComponent({ data, selected }: NodeProps<NodeCardData>): JSX.Ele
       window.dispatchEvent(new CustomEvent<PreviewEventDetail>(PREVIEW_EVENT, { detail }));
     },
     [node.id],
+  );
+
+  /** 【v1.5】双击子图锚点进入子图 Tab 编辑。 */
+  const handleDoubleClick = useCallback(
+    (event: React.MouseEvent): void => {
+      if (!isSubgraphAnchor || onEnterSubgraph === undefined) {
+        return;
+      }
+      event.stopPropagation();
+      onEnterSubgraph(node.id);
+    },
+    [isSubgraphAnchor, node.id, onEnterSubgraph],
   );
 
   return (
@@ -160,6 +180,7 @@ function NodeCardComponent({ data, selected }: NodeProps<NodeCardData>): JSX.Ele
         transition: 'border-color 120ms ease, box-shadow 120ms ease',
         '&.react-flow__node.dragging': { boxShadow: 'var(--vs-shadow-2)' },
       }}
+      onDoubleClick={handleDoubleClick}
     >
       {/* 标题条（选中 → 主色 a08；未选中 → node-titlebar token） */}
       <Box
@@ -188,18 +209,51 @@ function NodeCardComponent({ data, selected }: NodeProps<NodeCardData>): JSX.Ele
 
       {/* 状态行 */}
       <Box sx={{ px: 1.25, py: 0.75, display: 'flex', alignItems: 'center', gap: 0.75 }}>
-        <Chip
-          size="small"
-          label={t(`pipeline.state.${status}`)}
-          color={STATUS_COLOR[status]}
-          variant="outlined"
-        />
-        {runState?.durationMs !== undefined && (
-          <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-            {formatDuration(runState.durationMs)}
-          </Typography>
+        {isSubgraphAnchor ? (
+          <>
+            <AccountTreeOutlined sx={{ fontSize: 16, color: 'primary.main' }} />
+            <Chip
+              size="small"
+              variant="outlined"
+              label={t('pipeline.subgraph.nodeCount', { count: subgraphChildCount ?? 0 })}
+            />
+            <Box sx={{ flex: 1 }} />
+            <Tooltip title={t('pipeline.subgraph.enterTooltip')}>
+              <OpenInNewOutlined
+                data-testid="subgraph-enter"
+                sx={{ fontSize: 16, color: 'text.secondary', cursor: 'pointer' }}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onEnterSubgraph?.(node.id);
+                }}
+              />
+            </Tooltip>
+          </>
+        ) : (
+          <>
+            <Chip
+              size="small"
+              label={t(`pipeline.state.${status}`)}
+              color={STATUS_COLOR[status]}
+              variant="outlined"
+            />
+            {runState?.durationMs !== undefined && (
+              <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                {formatDuration(runState.durationMs)}
+              </Typography>
+            )}
+          </>
         )}
       </Box>
+
+      {/* 子图锚点提示行 */}
+      {isSubgraphAnchor && (
+        <Box sx={{ px: 1.25, pb: 0.75 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+            {t('pipeline.subgraph.anchorHint')}
+          </Typography>
+        </Box>
+      )}
 
       {/* 错误摘要 */}
       {runState?.error !== undefined && (

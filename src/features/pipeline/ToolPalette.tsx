@@ -16,12 +16,13 @@
 import { useMemo } from 'react';
 import { Box, Chip, Divider, Stack, Tooltip, Typography } from '@mui/material';
 import AddOutlined from '@mui/icons-material/AddOutlined';
+import CreateNewFolderOutlined from '@mui/icons-material/CreateNewFolderOutlined';
 // 引入 domain/tools barrel 即完成 8 个工具块注册（模块加载副作用），listTools 才有内容。
 import { listTools } from '@domain/tools';
 import type { ToolMeta } from '@shared/contracts/executor';
 import { useTranslation, useToolText } from '@shared/i18n';
 import { NODE_KIND_MIME, getCanvasBridge } from './FlowCanvas';
-import { usePipelineStore } from './usePipelineStore';
+import { createSubgraph, enterSubgraph, usePipelineStore } from './usePipelineStore';
 
 /** 分类展示配置（顺序即展示顺序）。 */
 const CATEGORY_ORDER: readonly ToolMeta['category'][] = ['traditional', 'dl'];
@@ -171,6 +172,45 @@ export default function ToolPalette(): JSX.Element {
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
           {t('pipeline.paletteHint')}
         </Typography>
+        {/* v1.5：子图入口 —— 创建子图（主图层；在子图层内创建则落到当前层之上不可见，故仅在主图层展示） */}
+        <Tooltip title={t('pipeline.subgraph.paletteHint')} placement="right">
+          <Box
+            data-testid="palette-create-subgraph"
+            onClick={() => {
+              const s = usePipelineStore.getState();
+              if (s.activeSubgraphId !== null || s.projectId === null) {
+                return;
+              }
+              const index = s.subgraphs.length + 1;
+              const anchor = createSubgraph(t('pipeline.subgraph.defaultTitle', { index }), { x: 96, y: 96 });
+              enterSubgraph(anchor.id);
+            }}
+            sx={{
+              mt: 1,
+              px: 1,
+              py: 0.75,
+              borderRadius: 1,
+              border: 1,
+              borderColor: 'divider',
+              bgcolor: 'background.paper',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 0.5,
+              transition: 'border-color 120ms ease, background-color 120ms ease',
+              '&:hover': {
+                borderColor: 'primary.main',
+                bgcolor: 'var(--vs-bg-selected)',
+              },
+            }}
+          >
+            <CreateNewFolderOutlined sx={{ fontSize: 16, color: 'primary.main' }} />
+            <Typography variant="subtitle2" sx={{ flex: 1, minWidth: 0 }}>
+              {t('pipeline.subgraph.paletteCreate')}
+            </Typography>
+            <AddOutlined sx={{ fontSize: 14, color: 'text.disabled' }} />
+          </Box>
+        </Tooltip>
       </Box>
 
       {groups.length === 0 ? (

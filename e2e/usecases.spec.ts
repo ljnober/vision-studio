@@ -282,4 +282,75 @@ test.describe('vision-studio 常见使用场景', () => {
     await expect(page.locator('.react-flow__node')).toHaveCount(0);
     await expect(page.getByText('请先选择或创建项目', { exact: true })).toBeVisible();
   });
+
+  test('UC-10 子图：新建子图 Tab → 内部搭建 → 返回主图 → 锚点展示 → 刷新保持', async ({ page }) => {
+    // Arrange
+    await gotoHash(page, '#/projects');
+    await createProject(page, '子图项目');
+    await openPipelineWithProject(page, '子图项目');
+
+    // Act：通过工具面板「新建子图」入口创建（创建后自动进入子图 Tab）
+    await page.getByTestId('palette-create-subgraph').click();
+
+    // Assert：Tab 条出现「主图 / 子图 1」两页，当前处于「子图 1」层
+    await expect(page.getByRole('tab', { name: '主图' })).toBeVisible();
+    const subgraphTab = page.getByRole('tab', { name: '子图 1' });
+    await expect(subgraphTab).toBeVisible();
+
+    // Act：在子图内搭建两个节点并连线验证分层画布可用（节点落子图层）
+    await addTool(page, '阈值分割');
+    await addTool(page, '边缘检测');
+
+    // Act：返回主图
+    await page.getByRole('tab', { name: '主图' }).click();
+
+    // Assert：主图上只有一个子图锚点卡片（含内部节点数），子图内部节点不可见
+    await expect(page.locator('.react-flow__node')).toHaveCount(1);
+    const anchor = page.locator('.react-flow__node').filter({ hasText: '子图 1' });
+    await expect(anchor).toHaveCount(1);
+    await expect(anchor).toContainText('2 个节点');
+    await expect(page.locator('.react-flow__node').filter({ hasText: '阈值分割' })).toHaveCount(0);
+
+    // Act：通过锚点卡片上的进入按钮回到子图（等价于点击 Tab）
+    await anchor.getByTestId('subgraph-enter').click();
+    await expect(page.locator('.react-flow__node').filter({ hasText: '阈值分割' })).toHaveCount(1);
+    await expect(page.locator('.react-flow__node').filter({ hasText: '边缘检测' })).toHaveCount(1);
+
+    // Assert：刷新后整图恢复（锚点在主图、Tab 条仍在；子图层随持久化一并恢复）
+    await page.waitForTimeout(600);
+    await page.reload();
+    await expect(projectPicker(page)).toContainText('子图项目');
+    await expect(page.locator('.react-flow__node')).toHaveCount(1);
+    await expect(page.locator('.react-flow__node').filter({ hasText: '2 个节点' })).toHaveCount(1);
+    await expect(page.getByRole('tab', { name: '子图 1' })).toBeVisible();
+    await page.getByRole('tab', { name: '子图 1' }).click();
+    await expect(page.locator('.react-flow__node').filter({ hasText: '阈值分割' })).toHaveCount(1);
+    await expect(page.locator('.react-flow__node').filter({ hasText: '边缘检测' })).toHaveCount(1);
+  });
+
+  test('UC-11 子图执行：子图内节点 → 主图锚点整线运行 → 子图内节点收到「完成」', async ({ page }) => {
+    // Arrange：项目 + 图像（已选中）+ 一个含阈值节点的子图。
+    // 运行入口在主图层（Toolbar 不分层）；断言展平后子图内节点状态被点亮。
+    await gotoHash(page, '#/projects');
+    await createProject(page, '子图运行项目');
+    await gotoHash(page, '#/images');
+    await uploadImage(page);
+    await selectImageViaLightbox(page);
+    await page.getByRole('link', { name: '工具流画布' }).click();
+    await expect(projectPicker(page)).toContainText('子图运行项目');
+
+    // Act：创建子图并进入，在子图内放一个阈值节点
+    await page.getByTestId('palette-create-subgraph').click();
+    await addTool(page, '阈值分割');
+
+    // Act：回到主图，运行整线（展平后子图内节点应被执行）
+    await page.getByRole('tab', { name: '主图' }).click();
+    await expect(page.locator('.react-flow__node')).toHaveCount(1);
+    await page.getByRole('button', { name: '运行整条流水线' }).click();
+
+    // Assert：回到子图层验证内部节点收到「完成」（WASM 首载较慢，放宽超时）
+    await page.getByRole('tab', { name: '子图 1' }).click();
+    const inner = page.locator('.react-flow__node').filter({ hasText: '阈值分割' }).first();
+    await expect(inner.getByText('完成', { exact: true })).toBeVisible({ timeout: 60_000 });
+  });
 });

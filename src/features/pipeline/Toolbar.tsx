@@ -33,6 +33,7 @@ import { useTranslation } from '@shared/i18n';
 import type { MessageKey } from '@shared/i18n';
 import type { NodeId, NodeRunState, NodeRunStatus, PipelineGraph } from '@shared/types';
 import { usePipelineStore, isStaleNodeResult, snapshotNodeGenerations } from './usePipelineStore';
+import { flattenGraph } from './subgraph';
 import { nodeTitle } from './nodeTitle';
 import RunInputSelector from './RunInputSelector';
 import { useImageStore } from '../images/useImageStore';
@@ -46,9 +47,12 @@ const STATUS_KEY: Record<NodeRunStatus, MessageKey> = {
   cancelled: 'pipeline.state.cancelled',
 };
 
-/** 由 store 的 nodes/edges 组装引擎可消费的图结构。 */
+/**
+ * 由 store 的 nodes/edges 组装引擎可消费的图结构。
+ * v1.5：子图锚点在组装时展平为内部节点（引擎只认平铺的工具块图）。
+ */
 function buildGraph(nodes: PipelineGraph['nodes'], edges: PipelineGraph['edges']): PipelineGraph {
-  return { nodes, edges };
+  return flattenGraph({ nodes, edges });
 }
 
 /**
@@ -135,7 +139,9 @@ export default function Toolbar(): JSX.Element {
 
   /** 运行整条流水线。 */
   const handleRunPipeline = async (): Promise<void> => {
-    if (nodes.length === 0) {
+    const graph = buildGraph(nodes, edges);
+    // v1.5：以展平后的节点数为准（仅空锚点子图时同样给出「画布为空」提示）
+    if (graph.nodes.length === 0) {
       toast(MESSAGES.PIPELINE_EMPTY_CANVAS, 'warning');
       return;
     }
@@ -143,7 +149,6 @@ export default function Toolbar(): JSX.Element {
     if (imageId === null) {
       return;
     }
-    const graph = buildGraph(nodes, edges);
     cancelRequestedRef.current = false;
     setBusy(true);
     setRunning(true);

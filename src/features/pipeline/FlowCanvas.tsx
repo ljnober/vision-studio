@@ -46,7 +46,8 @@ import { findPort, portsCompatible } from '@shared/contracts/ports';
 import type { NodeId, NodeKind, NodeRunState, NodeRunStatus, PipelineNode, Point2D } from '@shared/types';
 import { nodeTypes } from './NodeCard';
 import type { NodeCardData } from './NodeCard';
-import { selectPipelineNode, updatePipelineViewport, usePipelineStore } from './usePipelineStore';
+import { selectPipelineNode, updatePipelineViewport, enterSubgraph, usePipelineStore } from './usePipelineStore';
+import { nodeLayer, visibleEdges, visibleNodes } from './subgraph';
 
 /** 普通节点输入端口 id（与 engine/topoSort 的端口约定一致）。 */
 const INPUT_PORT_ID = 'in';
@@ -153,12 +154,19 @@ function toFlowNode(
   runState: NodeRunState | undefined,
   selected: boolean,
   measured: RFNode | undefined,
+  childCount: number | undefined,
+  onEnterSubgraph: ((id: NodeId) => void) | undefined,
 ): RFNode<NodeCardData> {
   return {
     id: node.id,
     type: 'custom',
     position: { x: node.position.x, y: node.position.y },
-    data: { node, runState },
+    data: {
+      node,
+      runState,
+      // v1.5：子图锚点卡片额外携带内部节点数与进入回调
+      ...(node.kind === 'subgraph' ? { subgraphChildCount: childCount, onEnterSubgraph } : {}),
+    },
     selected,
     sourcePosition: Position.Right,
     targetPosition: Position.Left,
@@ -170,14 +178,20 @@ function toFlowNode(
 
 /** 画布主体（依赖 ReactFlowProvider 提供的实例上下文）。 */
 function FlowCanvasInner(): JSX.Element {
-  const { nodes: storeNodes, edges: storeEdges, states, selectedNodeId, viewport } = usePipelineStore(
+  const { nodes: allNodes, edges: storeEdges, states, selectedNodeId, viewport, activeSubgraphId } = usePipelineStore(
     useShallow((s) => ({
       nodes: s.nodes,
       edges: s.edges,
       states: s.states,
       selectedNodeId: s.selectedNodeId,
       viewport: s.viewport,
+      activeSubgraphId: s.activeSubgraphId,
     })),
+  );
+  // v1.5：画布只渲染当前编辑层（主图或子图）的节点与边
+  const storeNodes = useMemo(
+    () => visibleNodes({ nodes: allNodes, activeSubgraphId }),
+    [allNodes, activeSubgraphId],
   );
   const updateNodePosition = usePipelineStore((s) => s.updateNodePosition);
   const removeNode = usePipelineStore((s) => s.removeNode);
@@ -203,14 +217,29 @@ function FlowCanvasInner(): JSX.Element {
         measuredMap.set(n.id, n);
       }
     }
+    // 子图内部节点计数（锚点卡片展示与进入回调的数据源）
+    const childCountMap = new Map<NodeId, number>();
+    for (const n of allNodes) {
+      const layer = n.parentNodeId;
+      if (layer !== undefined) {
+        childCountMap.set(layer, (childCountMap.get(layer) ?? 0) + 1);
+      }
+    }
     setFlowNodes((prev) => {
       const prevMap = new Map(prev.map((n) => [n.id, n]));
       return storeNodes.map((node) => {
         const measured = measuredMap.get(node.id) ?? prevMap.get(node.id);
-        return toFlowNode(node, states[node.id], node.id === selectedNodeId, measured);
+        return toFlowNode(
+          node,
+          states[node.id],
+          node.id === selectedNodeId,
+          measured,
+          childCountMap.get(node.id),
+          enterSubgraph,
+        );
       });
     });
-  }, [storeNodes, states, selectedNodeId]);
+  }, [storeNodes, allNodes, states, selectedNodeId]);
 
   /**
    * 画布清空（store.clear / 删除全部节点）时把点击添加的落点序号归零，
@@ -245,14 +274,14 @@ function FlowCanvasInner(): JSX.Element {
   /** 领域边 → React Flow 边（默认样式取 palette.vs.edge，选中态由 CSS 兜底 + selected 覆写）。 */
   const flowEdges: RFEdge[] = useMemo(
     () =>
-      storeEdges.map((edge) => ({
+      visibleEdges({ nodes: storeNodes, edges: storeEdges, activeSubgraphId }).map((edge) => ({
         id: edge.id,
         source: edge.source,
         sourceHandle: edge.sourcePort,
         target: edge.target,
         targetHandle: edge.targetPort,
       })),
-    [storeEdges],
+    [storeNodes, storeEdges, activeSubgraphId],
   );
 
   /** 节点变更：本地即时应用 + 回写 store（位置/删除/选中）。 */
@@ -335,6 +364,10 @@ function FlowCanvasInner(): JSX.Element {
       const source = storeNodes.find((n) => n.id === connection.source);
       const target = storeNodes.find((n) => n.id === connection.target);
       if (source === undefined || target === undefined) {
+        return false;
+      }
+      // v1.5 跨层防线：两端必须同层（画布本就只渲染同层节点，此为兜底）
+      if (nodeLayer(source) !== nodeLayer(target)) {
         return false;
       }
       const sourcePort = findPort(source, 'out', connection.sourceHandle ?? OUTPUT_PORT_ID);

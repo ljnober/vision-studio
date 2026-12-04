@@ -228,6 +228,23 @@ export const zhCN = {
     addLabelRow: '添加标签',
     deleteLabelRow: '删除标签项',
     labelPlaceholder: '类别 {index}',
+    /* —— v1.5 子图（新增分组，不占用上方 ❄ 冻结清单） —— */
+    subgraph: {
+      title: '子图',
+      mainTab: '主图',
+      editing: '子图编辑中',
+      create: '新建子图',
+      defaultTitle: '子图 {index}',
+      created: '子图「{title}」已创建',
+      nodeCount: '{count} 个节点',
+      enterTooltip: '进入子图编辑（双击卡片同样生效）',
+      anchorHint: '双击进入子图编辑',
+      paletteCreate: '新建子图',
+      paletteHint: '创建独立子图并进入其 Tab 页编辑；运行时子图自动展开执行',
+      layerEmptyTitle: '子图为空',
+      layerEmptyDescription: '从左侧工具面板点击或拖入工具块搭建这个子图',
+      crossLayer: '不能连接不同图层的节点',
+    },
     /* —— 播放器式批量运行（gallery 功能新增，不占用上方 ❄ 冻结清单） —— */
     gallery: {
       stripTitle: '图像播放器',

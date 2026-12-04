@@ -97,17 +97,36 @@ export interface ProjectStats {
   modelCount: number;
 }
 
-/** 流水线图结构（节点 + 有向边 + 视口）。 */
+/**
+ * 子图元数据（v1.5 子图增量）。
+ *
+ * 子图 = 图的「分层视图」而非嵌套实体：全部节点/边仍平铺在同一张图里，
+ * 节点经 PipelineNode.parentNodeId 表达归属（undefined = 主图节点）。
+ * SubgraphMeta 只承载展示信息（标题、该层独立视口），随画布整体持久化。
+ * 历史图缺省 subgraphs = 无子图（主图单层），无需迁移。
+ */
+export interface SubgraphMeta {
+  /** 子图 id，同时是归属它的节点的 parentNodeId 值（NodeId 复用，保持同构） */
+  id: NodeId;
+  /** 用户可见标题 */
+  title: string;
+  /** 该层独立的 React Flow 视口，进入子图时恢复 */
+  viewport?: { x: number; y: number; zoom: number };
+}
+
+/** 流水线图结构（节点 + 有向边 + 视口 + 子图元数据）。 */
 export interface PipelineGraph {
   nodes: PipelineNode[];
   edges: PipelineEdge[];
   /** React Flow 视口，恢复画布时使用 */
   viewport?: { x: number; y: number; zoom: number };
+  /** 【v1.5 新增】子图元数据；缺省 = 无子图（历史图兼容，无需迁移） */
+  subgraphs?: SubgraphMeta[];
 }
 
 /* ---------- 流水线 ---------- */
 
-/** 节点种类（P0 全集，新增种类需架构师修订架构文档）。 */
+/** 节点种类（P0 全集 + v1.5 子图锚点；新增种类需架构师修订架构文档）。 */
 export type NodeKind =
   | 'threshold'
   | 'canny'
@@ -116,7 +135,8 @@ export type NodeKind =
   | 'templateMatch'
   | 'contour'
   | 'onnxDetect'
-  | 'onnxSegment';
+  | 'onnxSegment'
+  | 'subgraph';
 
 /**
  * 引脚数据类型（v1.4）。决定引脚配色、连线兼容性校验与引擎取值口径。
@@ -160,6 +180,14 @@ export interface PipelineNode {
   title?: string;
   /** 【v1.4 新增】用户自定义引脚；缺省/空数组表示无自定义引脚（旧图兼容） */
   customPorts?: CustomPort[];
+  /**
+   * 【v1.5 新增】归属子图 id（= SubgraphMeta.id）；缺省 = 主图节点。
+   * 子图锚点节点（kind='subgraph'）本身恒在主图层，其 parentNodeId 为 undefined；
+   * 内部节点的 parentNodeId 指向该锚点 id。
+   */
+  parentNodeId?: NodeId;
+  /** 【v1.5 新增】子图锚点在画布上的展开态：true = 内部节点平铺在锚点周围显示。缺省 = 收起。 */
+  expanded?: boolean;
 }
 
 /** 有向边：source 的 sourcePort → target 的 targetPort。 */

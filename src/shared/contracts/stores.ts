@@ -31,6 +31,12 @@
  * 【不变】其余全部接口成员签名；仅 ProjectStore.selectProject /
  *         PipelineStore.loadForProject / setRunning 增加行为注记（不改签名）。
  * ─────────────────────────────────────────────────────────────────────────
+ * ── 契约版本 v1.5（子图增量，主理人批准）────────────────────────────────
+ * 【新增】PipelineStore.subgraphs / activeSubgraphId
+ * 【修改】PipelineStore.connect 增加行为注记（签名不变）：跨层连线返回 false 并 toast。
+ * 【修改】PipelineStore.loadForProject / clear 行为注记（签名不变）：子图元数据与编辑层随之复位。
+ * 【不变】其余全部接口成员签名。
+ * ─────────────────────────────────────────────────────────────────────────
  */
 import type {
   Annotation,
@@ -55,6 +61,7 @@ import type {
   Project,
   ProjectId,
   RectShape,
+  SubgraphMeta,
 } from '../types';
 import type { Locale, ThemeMode } from '@shared/i18n/types';
 
@@ -143,6 +150,10 @@ export interface PipelineStore {
   inputSourceId: ImageSourceId | null;
   /** 【v1.3 新增】显式运行输入：图像 id（null = 未显式选图）。 */
   inputImageId: ImageId | null;
+  /** 【v1.5 新增】子图元数据表；空数组 = 无子图。 */
+  subgraphs: SubgraphMeta[];
+  /** 【v1.5 新增】当前编辑层：null = 主图；否则为子图锚点 id（= SubgraphMeta.id）。 */
+  activeSubgraphId: NodeId | null;
   /** 【v1.3 新增】成对设置显式运行输入（仅选源时 imageId 传 null）。 */
   setRunInput(sourceId: ImageSourceId | null, imageId: ImageId | null): void;
   /**

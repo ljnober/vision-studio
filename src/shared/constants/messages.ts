@@ -95,6 +95,8 @@ export const MESSAGES = {
   get GRAPH_PREVIEW_SELECTED() { return t('pipeline.previewSelected'); },
   /** 画布底部结果预览条的标题。 */
   get GRAPH_RESULT_STRIP() { return t('pipeline.resultStrip'); },
+  /** 【v1.5】跨层连线被拒绝（子图功能）。 */
+  get GRAPH_CONNECT_CROSS_LAYER() { return t('pipeline.subgraph.crossLayer'); },
 
   /* —— 标注 —— */
   get ANNOTATION_SAVED() { return t('annotate.saved'); },

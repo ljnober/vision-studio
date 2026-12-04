@@ -158,6 +158,8 @@ const COMMON_OUTPUT_PORTS: Record<NodeKind, readonly PortDef[]> = {
   contour: [COUNT_OUT, TABLE_OUT, RECTS_OUT, TEXT_OUT],
   onnxDetect: [COUNT_OUT, RECTS_OUT, TEXT_OUT],
   onnxSegment: [COUNT_OUT, MASKS_OUT, TEXT_OUT],
+  // 子图锚点（v1.5）：outputPortsFor 对 'subgraph' 提前返回，此条目仅为满足 Record 完整性
+  subgraph: [],
 };
 
 /** 自定义引脚 → 统一 PortDef（labelKey 缺省，UI 直接显示用户输入）。 */
@@ -173,6 +175,10 @@ function customPortDef(port: CustomPort): PortDef {
 
 /** 节点的全部输入引脚：内建 + 用户自定义。 */
 export function inputPortsFor(node: PipelineNode): PortDef[] {
+  // 子图锚点（v1.5）：只有主图像口 in/out（子图内部结构对外不可见，锚点即「一个图像处理块」）
+  if (node.kind === 'subgraph') {
+    return [MAIN_IN];
+  }
   const ports: PortDef[] = node.kind === 'templateMatch' ? [MAIN_IN, TEMPLATE_IN] : [MAIN_IN];
   for (const custom of node.customPorts ?? []) {
     if (custom.direction === 'in') {
@@ -184,6 +190,10 @@ export function inputPortsFor(node: PipelineNode): PortDef[] {
 
 /** 节点的全部输出引脚：主图像口 + 常见输出口 + 用户自定义。 */
 export function outputPortsFor(node: PipelineNode): PortDef[] {
+  // 子图锚点（v1.5）：只有主图像口 out（不派生数量/表格等常见输出）
+  if (node.kind === 'subgraph') {
+    return [MAIN_OUT];
+  }
   const ports: PortDef[] = [MAIN_OUT, ...(COMMON_OUTPUT_PORTS[node.kind] ?? [])];
   for (const custom of node.customPorts ?? []) {
     if (custom.direction === 'out') {

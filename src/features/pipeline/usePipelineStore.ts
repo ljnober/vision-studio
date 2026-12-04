@@ -42,9 +42,11 @@ import type {
   PipelineNode,
   Point2D,
   ProjectId,
+  SubgraphMeta,
 } from '@shared/types';
 import type { PipelineStore } from '@shared/contracts/stores';
 import { useImageStore } from '../images/useImageStore';
+import { nodeLayer, visibleNodes } from './subgraph';
 
 /** 画布视口（与 PipelineGraph.viewport 同构）。 */
 type Viewport = NonNullable<PipelineGraph['viewport']>;
@@ -171,18 +173,31 @@ function invalidateStates(
  *
  * 落库目标项目 = 画布自身持有的 `projectId`（v1.1 修订：不再读偏好键 lastProjectId）。
  * 无归属项目时静默跳过（画布引导态）；落库失败经 uiStore.toast 上报。
+ *
+ * v1.5：viewport 分层保存 —— 顶层 viewport 只存主图视口；
+ * 当前处于子图层时，视口写入该子图的 SubgraphMeta.viewport（全量图结构仍整体落库）。
  */
 function persistGraph(
   projectId: ProjectId | null,
   nodes: readonly PipelineNode[],
   edges: readonly PipelineEdge[],
+  subgraphs: readonly SubgraphMeta[],
+  activeSubgraphId: NodeId | null,
   viewport: Viewport | undefined,
 ): void {
   if (projectId === null) {
     return;
   }
-  const graph: PipelineGraph =
-    viewport === undefined ? { nodes: [...nodes], edges: [...edges] } : { nodes: [...nodes], edges: [...edges], viewport };
+  const graph: PipelineGraph = { nodes: [...nodes], edges: [...edges], subgraphs: [...subgraphs] };
+  if (activeSubgraphId === null) {
+    if (viewport !== undefined) {
+      graph.viewport = viewport;
+    }
+  } else if (viewport !== undefined) {
+    graph.subgraphs = (graph.subgraphs ?? []).map((meta) =>
+      meta.id === activeSubgraphId ? { ...meta, viewport } : meta,
+    );
+  }
   void saveGraph(projectId, graph).catch((error: unknown) => {
     useUiStore.getState().toast(toAppError(error).message, 'error');
   });
@@ -215,6 +230,10 @@ export const usePipelineStore = create<PipelineStore>()((set, get) => ({
   inputSourceId: null,
   /** 显式运行输入：图像（v1.3；优先于 imageStore.selectedId）。 */
   inputImageId: null,
+  /** 子图元数据表（v1.5）；空数组 = 无子图。 */
+  subgraphs: [],
+  /** 当前编辑层（v1.5）：null = 主图；否则为子图锚点 id。 */
+  activeSubgraphId: null,
 
   setRunInput: (sourceId, imageId) => set({ inputSourceId: sourceId, inputImageId: imageId }),
 
@@ -234,6 +253,9 @@ export const usePipelineStore = create<PipelineStore>()((set, get) => ({
       runningImageId: null,
       inputSourceId: null,
       inputImageId: null,
+      // v1.5：子图元数据随图载入；编辑层回落主图
+      subgraphs: (graph.subgraphs ?? []).map((meta) => ({ ...meta })),
+      activeSubgraphId: null,
     });
   },
 
@@ -245,14 +267,14 @@ export const usePipelineStore = create<PipelineStore>()((set, get) => ({
       // 工具块未注册（注册表异常）：降级为空参数并上报，节点仍以最小形态加入画布
       useUiStore.getState().toast(toAppError(error).message, 'error');
     }
-    const node: PipelineNode = {
-      id: newId(),
-      kind,
-      position: { x: position.x, y: position.y },
-      params,
-    };
+    // v1.5：普通节点落当前编辑层；锚点节点恒在主图层
+    const parentNodeId = get().activeSubgraphId ?? undefined;
+    const node: PipelineNode =
+      kind === 'subgraph'
+        ? { id: newId(), kind, position: { x: position.x, y: position.y }, params }
+        : { id: newId(), kind, position: { x: position.x, y: position.y }, params, ...(parentNodeId !== undefined ? { parentNodeId } : {}) };
     set((s) => ({ nodes: [...s.nodes, node] }));
-    persistGraph(get().projectId, get().nodes, get().edges, get().viewport);
+    persistGraph(get().projectId, get().nodes, get().edges, get().subgraphs, get().activeSubgraphId, get().viewport);
     return node;
   },
 
@@ -262,7 +284,7 @@ export const usePipelineStore = create<PipelineStore>()((set, get) => ({
         node.id === id ? { ...node, position: { x: position.x, y: position.y } } : node,
       ),
     }));
-    persistGraph(get().projectId, get().nodes, get().edges, get().viewport);
+    persistGraph(get().projectId, get().nodes, get().edges, get().subgraphs, get().activeSubgraphId, get().viewport);
   },
 
   updateNodeParams: (id: NodeId, patch: NodeParams) => {
@@ -276,7 +298,7 @@ export const usePipelineStore = create<PipelineStore>()((set, get) => ({
       // 参数变更 → 自身与全部下游结果失效
       states: invalidateStates(s.states, id, s.edges),
     }));
-    persistGraph(get().projectId, get().nodes, get().edges, get().viewport);
+    persistGraph(get().projectId, get().nodes, get().edges, get().subgraphs, get().activeSubgraphId, get().viewport);
   },
 
   setNodeModel: (id: NodeId, modelId: ModelId | null) => {
@@ -298,7 +320,7 @@ export const usePipelineStore = create<PipelineStore>()((set, get) => ({
       // 换模型 → 自身与全部下游结果失效
       states: invalidateStates(s.states, id, s.edges),
     }));
-    persistGraph(get().projectId, get().nodes, get().edges, get().viewport);
+    persistGraph(get().projectId, get().nodes, get().edges, get().subgraphs, get().activeSubgraphId, get().viewport);
   },
 
   connect: (
@@ -313,6 +335,16 @@ export const usePipelineStore = create<PipelineStore>()((set, get) => ({
       targetPort: target.port,
     };
     const current = get();
+    // v1.5 跨层防线：连线两端必须同层（锚点节点也只与其所在层交互）。
+    // 画布只渲染当前层，正常交互不会产生跨层连线；此守卫兜底编程性调用。
+    const sourceNode = current.nodes.find((n) => n.id === source.nodeId);
+    const targetNode = current.nodes.find((n) => n.id === target.nodeId);
+    if (sourceNode === undefined || targetNode === undefined ||
+        nodeLayer(sourceNode) !== current.activeSubgraphId ||
+        nodeLayer(targetNode) !== current.activeSubgraphId) {
+      useUiStore.getState().toast(MESSAGES.GRAPH_CONNECT_CROSS_LAYER, 'error');
+      return false;
+    }
     const candidate: PipelineGraph = { nodes: current.nodes, edges: [...current.edges, edge] };
     // ① 静态校验：悬空引用 / 端口非法 / 同端口多入边
     const invalid = validateGraph(candidate);
@@ -336,7 +368,7 @@ export const usePipelineStore = create<PipelineStore>()((set, get) => ({
       // 上游输入变化 → 目标节点及其下游结果失效
       states: invalidateStates(s.states, target.nodeId, [...s.edges, edge]),
     }));
-    persistGraph(get().projectId, get().nodes, get().edges, get().viewport);
+    persistGraph(get().projectId, get().nodes, get().edges, get().subgraphs, get().activeSubgraphId, get().viewport);
     return true;
   },
 
@@ -350,31 +382,50 @@ export const usePipelineStore = create<PipelineStore>()((set, get) => ({
       // 断开上游 → 目标节点及其下游的输入已变，结果失效
       states: invalidateStates(s.states, removed.target, s.edges),
     }));
-    persistGraph(get().projectId, get().nodes, get().edges, get().viewport);
+    persistGraph(get().projectId, get().nodes, get().edges, get().subgraphs, get().activeSubgraphId, get().viewport);
   },
 
   removeNode: (id: NodeId) => {
     const current = get();
+    // v1.5：删除子图锚点 → 级联删除其全部内部节点与关联边，并移除元数据/退出该层
+    const anchor = current.nodes.find((n) => n.id === id);
+    const removingSubgraph = anchor?.kind === 'subgraph';
+    const doomedIds = new Set<NodeId>([id]);
+    if (removingSubgraph) {
+      for (const n of current.nodes) {
+        if (n.parentNodeId === id) {
+          doomedIds.add(n.id);
+        }
+      }
+    }
     const downstream = collectDownstream(current.edges, id);
     // 被删节点的代次条目一并清除（避免 Map 无限增长）
-    nodeGenerations.delete(id);
+    for (const doomed of doomedIds) {
+      nodeGenerations.delete(doomed);
+    }
     set((s) => {
       const states: Record<NodeId, NodeRunState> = { ...s.states };
       // 被删节点的运行态条目一并清除
-      delete states[id];
+      for (const doomed of doomedIds) {
+        delete states[doomed];
+      }
       // 下游节点仍存在，但输入已变 → 结果失效
       for (const key of downstream) {
         states[key] = idleState();
       }
       return {
-        nodes: s.nodes.filter((node) => node.id !== id),
-        // 连带删除所有与该节点相连的边
-        edges: s.edges.filter((edge) => edge.source !== id && edge.target !== id),
+        nodes: s.nodes.filter((node) => !doomedIds.has(node.id)),
+        // 连带删除所有与被删节点相连的边
+        edges: s.edges.filter((edge) => !doomedIds.has(edge.source) && !doomedIds.has(edge.target)),
         states,
-        selectedNodeId: s.selectedNodeId === id ? null : s.selectedNodeId,
+        selectedNodeId: doomedIds.has(s.selectedNodeId ?? '') ? null : s.selectedNodeId,
+        // 删除的是当前所在子图的锚点：退回主图
+        activeSubgraphId: s.activeSubgraphId === id ? null : s.activeSubgraphId,
+        // 元数据表同步移除
+        subgraphs: doomedIds.has(id) ? s.subgraphs.filter((meta) => meta.id !== id) : s.subgraphs,
       };
     });
-    persistGraph(get().projectId, get().nodes, get().edges, get().viewport);
+    persistGraph(get().projectId, get().nodes, get().edges, get().subgraphs, get().activeSubgraphId, get().viewport);
   },
 
   setNodeState: (nodeId: NodeId, state: NodeRunState) => {
@@ -419,7 +470,7 @@ export const usePipelineStore = create<PipelineStore>()((set, get) => ({
     // 否则清空后再添加节点没有落库目标（persistGraph 只认 projectId）。
     // 删项目场景由 useProjectStore.deleteProject 显式解绑 projectId。
     // saveGraph 自带 300ms 防抖，本层不再叠加。
-    persistGraph(get().projectId, [], [], undefined);
+    persistGraph(get().projectId, [], [], [], null, undefined);
     set({
       nodes: [],
       edges: [],
@@ -431,6 +482,9 @@ export const usePipelineStore = create<PipelineStore>()((set, get) => ({
       // 显式运行输入随「清空画布」复位；projectId 归属保留（可继续落库）
       inputSourceId: null,
       inputImageId: null,
+      // v1.5：子图与编辑层一并清空
+      subgraphs: [],
+      activeSubgraphId: null,
     });
   },
 }));
@@ -438,16 +492,121 @@ export const usePipelineStore = create<PipelineStore>()((set, get) => ({
 /**
  * 更新画布视口并落库（React Flow onMove 回调消费）。
  * 契约未提供 viewport 的 setter，故以模块级辅助函数提供，接口本身不加字段/方法。
+ *
+ * v1.5：按当前编辑层落视口 —— 主图层写顶层 viewport，子图层写该子图 SubgraphMeta.viewport。
  */
 export function updatePipelineViewport(viewport: Viewport): void {
-  usePipelineStore.setState({ viewport });
   const state = usePipelineStore.getState();
-  persistGraph(state.projectId, state.nodes, state.edges, viewport);
+  if (state.activeSubgraphId !== null) {
+    usePipelineStore.setState({
+      subgraphs: state.subgraphs.map((meta) =>
+        meta.id === state.activeSubgraphId ? { ...meta, viewport } : meta,
+      ),
+    });
+  } else {
+    usePipelineStore.setState({ viewport });
+  }
+  const after = usePipelineStore.getState();
+  persistGraph(after.projectId, after.nodes, after.edges, after.subgraphs, after.activeSubgraphId, viewport);
 }
 
 /** 设置当前选中节点（契约未提供 setter 的 selectedNodeId 辅助入口）。 */
 export function selectPipelineNode(id: NodeId | null): void {
   usePipelineStore.setState({ selectedNodeId: id });
+}
+
+/**
+ * 创建子图（v1.5）：登记元数据并在主图上落一个 kind='subgraph' 锚点节点。
+ * 返回锚点节点（调用方可直接 enterSubgraph(anchor.id) 进入编辑）。
+ */
+export function createSubgraph(title: string, position: Point2D): PipelineNode {
+  const anchor: PipelineNode = {
+    id: newId(),
+    kind: 'subgraph',
+    position: { x: position.x, y: position.y },
+    params: {},
+    title,
+  };
+  const meta: SubgraphMeta = { id: anchor.id, title };
+  usePipelineStore.setState((s) => ({
+    nodes: [...s.nodes, anchor],
+    subgraphs: [...s.subgraphs, meta],
+  }));
+  const after = usePipelineStore.getState();
+  persistGraph(after.projectId, after.nodes, after.edges, after.subgraphs, after.activeSubgraphId, after.viewport);
+  return anchor;
+}
+
+/**
+ * 进入子图编辑层（v1.5）：切换 activeSubgraphId，视口恢复为该层保存值。
+ * 锚点不存在（已被删）时静默忽略。
+ */
+export function enterSubgraph(id: NodeId): void {
+  const state = usePipelineStore.getState();
+  const anchor = state.nodes.find((n) => n.id === id && n.kind === 'subgraph');
+  if (anchor === undefined) {
+    return;
+  }
+  usePipelineStore.setState({
+    activeSubgraphId: id,
+    selectedNodeId: null,
+    // 视口立即切到子图层保存值（undefined = React Flow 默认视口）
+    viewport: state.subgraphs.find((meta) => meta.id === id)?.viewport,
+  });
+}
+
+/** 退出子图，回到主图层（视口恢复主图保存值）。 */
+export function exitSubgraph(): void {
+  const state = usePipelineStore.getState();
+  if (state.activeSubgraphId === null) {
+    return;
+  }
+  usePipelineStore.setState({
+    activeSubgraphId: null,
+    selectedNodeId: null,
+    viewport: state.viewport,
+  });
+}
+
+/** 重命名子图（同步锚点别名与元数据，落库）。 */
+export function renameSubgraph(id: NodeId, title: string): void {
+  const trimmed = title.trim();
+  if (trimmed.length === 0) {
+    return;
+  }
+  usePipelineStore.setState((s) => ({
+    nodes: s.nodes.map((n) => (n.id === id && n.kind === 'subgraph' ? { ...n, title: trimmed } : n)),
+    subgraphs: s.subgraphs.map((meta) => (meta.id === id ? { ...meta, title: trimmed } : meta)),
+  }));
+  const after = usePipelineStore.getState();
+  persistGraph(after.projectId, after.nodes, after.edges, after.subgraphs, after.activeSubgraphId, after.viewport);
+}
+
+/**
+ * 把主图上选中的若干普通节点「移入」指定子图（v1.5）：
+ * 改写 parentNodeId，触及这些节点的边保持不变（跨层边在展平后自然成立）。
+ * 运行态与代次一并失效（图结构已变化）。
+ */
+export function moveNodesToSubgraph(nodeIds: readonly NodeId[], subgraphId: NodeId): void {
+  const state = usePipelineStore.getState();
+  const target = state.nodes.find((n) => n.id === subgraphId && n.kind === 'subgraph');
+  if (target === undefined || nodeIds.length === 0) {
+    return;
+  }
+  const moving = new Set<NodeId>(nodeIds);
+  usePipelineStore.setState((s) => ({
+    nodes: s.nodes.map((n) =>
+      moving.has(n.id) && n.kind !== 'subgraph' ? { ...n, parentNodeId: subgraphId } : n,
+    ),
+    states: {},
+  }));
+  const after = usePipelineStore.getState();
+  persistGraph(after.projectId, after.nodes, after.edges, after.subgraphs, after.activeSubgraphId, after.viewport);
+}
+
+/** 当前层可见节点（画布/预览条渲染口径的响应式 selector；只依赖 nodes 与 activeSubgraphId）。 */
+export function selectVisibleNodes(s: { nodes: readonly PipelineNode[]; activeSubgraphId: NodeId | null }): PipelineNode[] {
+  return visibleNodes(s);
 }
 
 /**
@@ -477,5 +636,5 @@ export function updateNodeCustomPorts(nodeId: NodeId, ports: readonly CustomPort
     states: invalidateStates(before.states, nodeId, before.edges),
   });
   const after = usePipelineStore.getState();
-  persistGraph(after.projectId, after.nodes, after.edges, after.viewport);
+  persistGraph(after.projectId, after.nodes, after.edges, after.subgraphs, after.activeSubgraphId, after.viewport);
 }

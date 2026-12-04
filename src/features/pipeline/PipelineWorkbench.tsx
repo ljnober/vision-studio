@@ -21,19 +21,27 @@
  * - 删除当前项目 → deleteProject 显式 `pipelineStore.clear()` ✅（本组件不再兜底）
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Box, Button, Paper, Stack, Typography } from '@mui/material';
+import { Box, Button, Chip, Paper, Stack, Tab, Tabs, Typography } from '@mui/material';
 import AccountTreeOutlined from '@mui/icons-material/AccountTreeOutlined';
+import CreateNewFolderOutlined from '@mui/icons-material/CreateNewFolderOutlined';
 import VisibilityOutlined from '@mui/icons-material/VisibilityOutlined';
 import { useShallow } from 'zustand/react/shallow';
 import { MESSAGES } from '@shared/constants/messages';
 import { useTranslation } from '@shared/i18n';
 import EmptyState from '@shared/components/EmptyState';
 import type { NodeId } from '@shared/types';
-import { usePipelineStore } from './usePipelineStore';
+import {
+  createSubgraph,
+  enterSubgraph,
+  exitSubgraph,
+  selectVisibleNodes,
+  usePipelineStore,
+} from './usePipelineStore';
 import { nodeTitle } from './nodeTitle';
 import { useProjectStore } from '../projects/useProjectStore';
 import { useImageStore } from '../images/useImageStore';
 import { useSourceStore } from '../images/useSourceStore';
+import { useUiStore } from '@shared/stores/uiStore';
 import Toolbar from './Toolbar';
 import ParamPanel from './ParamPanel';
 import PreviewDialog from './PreviewDialog';
@@ -64,28 +72,42 @@ function isPreviewEvent(event: Event): event is CustomEvent<PreviewEventDetail> 
 /**
  * PipelineWorkbench：画布工作台整体。
  * 状态读写一律经 usePipelineStore / useProjectStore，组件零 IndexedDB 直触。
+ * v1.5：顶部 Tab 条承载「主图 + 子图」分层编辑，每个子图独占一个 Tab 页。
  */
 export default function PipelineWorkbench(): JSX.Element {
   const currentId = useProjectStore((s) => s.currentId);
-  const { nodes, selectedNodeId, states } = usePipelineStore(
-    useShallow((s) => ({ nodes: s.nodes, selectedNodeId: s.selectedNodeId, states: s.states })),
+  const { nodes, selectedNodeId, states, subgraphs, activeSubgraphId } = usePipelineStore(
+    useShallow((s) => ({
+      nodes: s.nodes,
+      selectedNodeId: s.selectedNodeId,
+      states: s.states,
+      subgraphs: s.subgraphs,
+      activeSubgraphId: s.activeSubgraphId,
+    })),
+  );
+  // v1.5：当前编辑层的可见节点（预览条/空态判定口径与画布一致）。
+  // selectVisibleNodes 只依赖 nodes 与 activeSubgraphId 两个切片，此处显式传入。
+  const layerNodes = useMemo(
+    () => selectVisibleNodes({ nodes, activeSubgraphId }),
+    [nodes, activeSubgraphId],
   );
   // gallery 列表口径：显式运行源 > sourceStore 当前源 > 不过滤（与 RunInputSelector 一致）
   const imageList = useImageStore((s) => s.images);
   const pipelineInputSourceId = usePipelineStore((s) => s.inputSourceId);
   const sourceCurrentSourceId = useSourceStore((s) => s.currentSourceId);
+  const toast = useUiStore((s) => s.toast);
   // 订阅 locale：nodeTitle 经 tools 字典解析，语言切换时预览条 alt 同步刷新
-  useTranslation();
+  const { t } = useTranslation();
 
   const [previewNodeId, setPreviewNodeId] = useState<NodeId | null>(null);
 
   // 批量运行 driver：控制条与 gallery 的共享动作入口（状态经 useBatchRunStore 解耦）
   const batchRun = useBatchRunController();
 
-  /** 底部预览条条目：有预览图的节点（按画布节点顺序）。 */
+  /** 底部预览条条目：有预览图的节点（按当前层节点顺序）。 */
   const previewStrip = useMemo(() => {
     const items: { nodeId: NodeId; title: string; previewUrl: string }[] = [];
-    for (const node of nodes) {
+    for (const node of layerNodes) {
       const state = states[node.id];
       if (state?.previewUrl !== undefined && state.previewUrl.length > 0) {
         items.push({ nodeId: node.id, title: nodeTitle(node), previewUrl: state.previewUrl });
@@ -93,7 +115,18 @@ export default function PipelineWorkbench(): JSX.Element {
     }
     return items;
     // 语言切换 → 本组件整体重渲染（上方 useTranslation 订阅），nodeTitle 按新语言解析
-  }, [nodes, states]);
+  }, [layerNodes, states]);
+
+  /** 【v1.5】新建子图：默认标题「子图 N」，锚点落在画布内固定阶梯位置。 */
+  const handleCreateSubgraph = (): void => {
+    const index = subgraphs.length + 1;
+    const anchor = createSubgraph(t('pipeline.subgraph.defaultTitle', { index }), {
+      x: 96 + (index % 5) * 48,
+      y: 96 + Math.floor(index / 5) * 48,
+    });
+    enterSubgraph(anchor.id);
+    toast(t('pipeline.subgraph.created', { title: anchor.title ?? '' }), 'success');
+  };
 
   /** 订阅画布层的预览请求事件。 */
   useEffect(() => {
@@ -134,6 +167,64 @@ export default function PipelineWorkbench(): JSX.Element {
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <Toolbar />
 
+      {/* v1.5 子图 Tab 条：主图 + 每个子图一页；子图页可关闭（返回主图） */}
+      <Box
+        sx={{
+          borderBottom: 1,
+          borderColor: 'divider',
+          bgcolor: 'background.paper',
+          flexShrink: 0,
+          display: 'flex',
+          alignItems: 'center',
+          px: 1,
+          minHeight: 40,
+        }}
+      >
+        <Tabs
+          value={activeSubgraphId ?? '__main__'}
+          onChange={(_, value: string) => {
+            if (value === '__main__') {
+              exitSubgraph();
+            } else {
+              enterSubgraph(value);
+            }
+          }}
+          sx={{ minHeight: 36, flex: 1, minWidth: 0 }}
+          variant="scrollable"
+          scrollButtons="auto"
+        >
+          <Tab
+            sx={{ minHeight: 36, py: 0.5 }}
+            icon={<AccountTreeOutlined sx={{ fontSize: 16 }} />}
+            iconPosition="start"
+            value="__main__"
+            label={t('pipeline.subgraph.mainTab')}
+          />
+          {subgraphs.map((meta) => (
+            <Tab key={meta.id} sx={{ minHeight: 36, py: 0.5 }} value={meta.id} label={meta.title} />
+          ))}
+          {activeSubgraphId !== null && (
+            <Chip
+              size="small"
+              variant="outlined"
+              onDelete={() => exitSubgraph()}
+              onMouseDown={(event) => event.stopPropagation()}
+              label={t('pipeline.subgraph.editing')}
+              sx={{ ml: 1 }}
+            />
+          )}
+        </Tabs>
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<CreateNewFolderOutlined />}
+          onClick={handleCreateSubgraph}
+          data-testid="create-subgraph"
+        >
+          {t('pipeline.subgraph.create')}
+        </Button>
+      </Box>
+
       <Box sx={{ flex: 1, display: 'flex', minHeight: 0 }}>
         <ToolPalette />
 
@@ -141,7 +232,7 @@ export default function PipelineWorkbench(): JSX.Element {
           {/* 画布层始终挂载：保证工具块拖入的落点（onDrop）可用 */}
           <FlowCanvas />
           {/* 空态以画布内浮层呈现：pointerEvents:none，不阻断画布拖放与平移缩放 */}
-          {nodes.length === 0 && (
+          {layerNodes.length === 0 && (
             <Box
               sx={{
                 position: 'absolute',
@@ -163,8 +254,16 @@ export default function PipelineWorkbench(): JSX.Element {
               >
                 <EmptyState
                   icon={AccountTreeOutlined}
-                  title={MESSAGES.GRAPH_EMPTY_TITLE}
-                  description={MESSAGES.GRAPH_EMPTY_DESCRIPTION}
+                  title={
+                    activeSubgraphId === null
+                      ? MESSAGES.GRAPH_EMPTY_TITLE
+                      : t('pipeline.subgraph.layerEmptyTitle')
+                  }
+                  description={
+                    activeSubgraphId === null
+                      ? MESSAGES.GRAPH_EMPTY_DESCRIPTION
+                      : t('pipeline.subgraph.layerEmptyDescription')
+                  }
                 />
               </Paper>
             </Box>

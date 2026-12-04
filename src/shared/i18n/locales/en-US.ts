@@ -222,6 +222,23 @@ export const enUS: DeepSame<typeof zhCN> = {
     addLabelRow: 'Add label',
     deleteLabelRow: 'Remove this label',
     labelPlaceholder: 'Class {index}',
+    /* —— v1.5 subgraph (new group; not part of the ❄ frozen list above) —— */
+    subgraph: {
+      title: 'Subgraph',
+      mainTab: 'Main',
+      editing: 'Editing subgraph',
+      create: 'New subgraph',
+      defaultTitle: 'Subgraph {index}',
+      created: 'Subgraph "{title}" created',
+      nodeCount: '{count} nodes',
+      enterTooltip: 'Open this subgraph (double-click also works)',
+      anchorHint: 'Double-click to edit the subgraph',
+      paletteCreate: 'New subgraph',
+      paletteHint: 'Create an isolated subgraph and edit it in its own tab; it expands automatically at run time',
+      layerEmptyTitle: 'Subgraph is empty',
+      layerEmptyDescription: 'Click or drag tool blocks from the palette to build this subgraph',
+      crossLayer: 'Cannot connect nodes in different layers',
+    },
     /* —— Player-style batch run (gallery feature) —— */
     gallery: {
       stripTitle: 'Image player',
