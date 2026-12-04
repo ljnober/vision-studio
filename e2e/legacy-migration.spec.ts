@@ -17,6 +17,7 @@ import {
   readDbSnapshot,
   readEngineRequests,
   recordEngineRequests,
+  reloadPage,
   seedV1Database,
   switchProject,
 } from './helpers';
@@ -67,7 +68,7 @@ test.describe('vision-studio IndexedDB v1→v4 迁移（T-SRC-05）', () => {
     }
 
     // Act + Assert：reload 不重复建源、不改图片（幂等）
-    await page.reload();
+    await reloadPage(page);
     await expect(page.getByRole('heading', { name: '老库项目', exact: true })).toBeVisible();
     const afterReload = await readDbSnapshot(page);
     expect(afterReload.version).toBe(4);

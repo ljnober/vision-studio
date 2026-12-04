@@ -5,10 +5,12 @@
  */
 import { Buffer } from 'node:buffer';
 import { expect, type Page } from '@playwright/test';
+import { E2E_PORT } from './e2ePort';
 
-/** 应用地址：与 playwright.config.ts 的 use.baseURL 保持一致（含 Vite base 子路径）。
- * 端口 15173 位于本机 TCP 动态端口范围（1024~15000）之外，避免被临时出站连接抢占。 */
-export const APP_BASE_URL = 'http://127.0.0.1:15173/vision-studio/';
+/** 应用地址：与 playwright.config.ts 的 webServer.url 保持一致（含 Vite base 子路径）。
+ * 端口按 worktree 目录名自动派生（见 ./e2ePort），多 worktree 并行互不冲突，
+ * 且整体高于本机 TCP 动态端口范围（1024~15000），不会被临时出站连接抢占。 */
+export const APP_BASE_URL = `http://127.0.0.1:${E2E_PORT}/vision-studio/`;
 
 /** 上传测试图的固定文件名（缩略图 alt 即该名称）。 */
 export const TEST_IMAGE_NAME = 'e2e-sample.png';
@@ -35,9 +37,39 @@ export async function disableNativePicker(page: Page): Promise<void> {
   });
 }
 
+/**
+ * 本机（Windows）TCP 动态端口范围被配置为 1024~15000：整条 e2e 套件对同一
+ * 目标端口产生数千个短连接后，TIME_WAIT 残留可能让新连接撞上相同四元组，
+ * Chromium 报 net::ERR_ADDRESS_IN_USE（偶发，重试即恢复——新连接会换源端口）。
+ * 此处对「导航动作」做最多 3 次短重试吸收该环境抖动；其余错误原样抛出。
+ * 供 gotoHash 与 reloadPage 共用；navigate 是可替换动作（goto 或 reload）。
+ */
+async function navigateWithRetry(page: Page, navigate: () => Promise<void>): Promise<void> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await navigate();
+      return;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!message.includes('ERR_ADDRESS_IN_USE') && !message.includes('ERR_CONNECTION_REFUSED')) {
+        throw error;
+      }
+      lastError = error;
+      await page.waitForTimeout(300 * (attempt + 1));
+    }
+  }
+  throw lastError;
+}
+
 /** 访问应用内的 Hash 路由（page.goto 会触发完整页面加载，便于验证深链场景）。 */
 export async function gotoHash(page: Page, hash: string): Promise<void> {
-  await page.goto(`${APP_BASE_URL}${hash}`);
+  await navigateWithRetry(page, () => page.goto(`${APP_BASE_URL}${hash}`));
+}
+
+/** 页面刷新（同受 ERR_ADDRESS_IN_USE 抖动影响，与 gotoHash 共用重试）。 */
+export async function reloadPage(page: Page): Promise<void> {
+  await navigateWithRetry(page, () => page.reload());
 }
 
 /** 顶栏项目选择器的可交互 combobox（aria-label 挂在外层 div 上）。 */

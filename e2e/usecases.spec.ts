@@ -10,6 +10,7 @@ import {
   disableNativePicker,
   gotoHash,
   projectPicker,
+  reloadPage,
   selectImageViaLightbox,
   switchProject,
   uploadImage,
@@ -63,7 +64,7 @@ test.describe('vision-studio 常见使用场景', () => {
     await gotoHash(page, '#/projects');
     await createProject(page, '深链项目');
     await gotoHash(page, '#/pipeline');
-    await page.reload();
+    await reloadPage(page);
 
     // Assert：选择器含项目且可展开，画布不再是「未选择项目」引导
     await expect(page.getByText('请先选择或创建项目', { exact: true })).toHaveCount(0);
@@ -153,7 +154,7 @@ test.describe('vision-studio 常见使用场景', () => {
     await page.waitForTimeout(500);
 
     // Assert：刷新后节点与参数均从 IndexedDB 恢复
-    await page.reload();
+    await reloadPage(page);
     await expect(page.locator('.react-flow__node')).toHaveCount(2);
     await page.locator('.react-flow__node').filter({ hasText: '阈值分割' }).first().click();
     await expect(page.getByRole('slider').first()).toHaveAttribute('aria-valuenow', expected);
@@ -247,7 +248,7 @@ test.describe('vision-studio 常见使用场景', () => {
     // Assert：清空后重新添加，刷新后节点仍在（R-10 回归）
     await addTool(page, '边缘检测');
     await page.waitForTimeout(500);
-    await page.reload();
+    await reloadPage(page);
     await expect(page.locator('.react-flow__node')).toHaveCount(1);
     await expect(page.locator('.react-flow__node').filter({ hasText: '边缘检测' })).toHaveCount(1);
   });
@@ -318,7 +319,7 @@ test.describe('vision-studio 常见使用场景', () => {
 
     // Assert：刷新后整图恢复（锚点在主图、Tab 条仍在；子图层随持久化一并恢复）
     await page.waitForTimeout(600);
-    await page.reload();
+    await reloadPage(page);
     await expect(projectPicker(page)).toContainText('子图项目');
     await expect(page.locator('.react-flow__node')).toHaveCount(1);
     await expect(page.locator('.react-flow__node').filter({ hasText: '2 个节点' })).toHaveCount(1);
@@ -404,7 +405,7 @@ test.describe('vision-studio 常见使用场景', () => {
 
     // —— Assert ⑤：等待 300ms 落库防抖余量后刷新——重命名 + 展开态均保持
     await page.waitForTimeout(600);
-    await page.reload();
+    await reloadPage(page);
     await expect(projectPicker(page)).toContainText('子图元信息项目');
     const anchorAfterReload = page.locator('.react-flow__node').filter({ hasText: '检测子图' });
     await expect(anchorAfterReload).toHaveCount(1);

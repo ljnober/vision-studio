@@ -5,7 +5,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import type { PipelineGraph } from '../src/shared/types';
-import { addTool, createProject, disableNativePicker, gotoHash, projectPicker } from './helpers';
+import { addTool, createProject, disableNativePicker, gotoHash, projectPicker, reloadPage } from './helpers';
 
 /** 创建项目并进入画布页。 */
 async function preparePipeline(page: Page, name: string): Promise<void> {
@@ -39,7 +39,7 @@ test.describe('引脚扩展（v1.4）', () => {
 
     // 图结构有 300ms 防抖落库，等待落库完成后刷新
     await page.waitForTimeout(600);
-    await page.reload();
+    await reloadPage(page);
     await expect(node.locator('.react-flow__handle[data-handleid^="c_"]')).toHaveCount(1);
     await expect(node).toContainText('测试数值口');
 

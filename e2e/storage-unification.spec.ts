@@ -16,6 +16,7 @@ import {
   createProject,
   disableNativePicker,
   gotoHash,
+  reloadPage,
   uploadImage,
 } from './helpers';
 
@@ -590,7 +591,7 @@ test.describe('存储统一化：降级、冲突提示、迁移续跑', () => {
     expect(first.secondLegacyStripped).toBe(true);
 
     // 重启（新会话）：marker 已完成，不重复搬运、不丢数据
-    await page.reload();
+    await reloadPage(page);
     await expect(page.getByRole('heading', { name: '老库项目', exact: true })).toBeVisible();
     const second = await readState();
     expect(second.ids.sort()).toEqual(first.ids.sort());
@@ -708,7 +709,7 @@ test.describe('存储统一化：降级、冲突提示、迁移续跑', () => {
     );
 
     // 新会话：不重新下载（无网络请求），元数据仍在、字节仍可读
-    await page.reload();
+    await reloadPage(page);
     // bootstrapStorage 的 Phase1 探测是异步的；等能力状态落地后再走二进制读路径
     await expect.poll(async () => page.evaluate(
       async ({ url }) => {
@@ -1233,7 +1234,7 @@ test.describe('存储统一化：降级、冲突提示、迁移续跑', () => {
     // 只观测 reload 这一次首屏；wasm 响应被人为延迟 3s
     wasmRequests.length = 0;
     const navStart = Date.now();
-    await page.reload();
+    await reloadPage(page);
     await expect(page.getByRole('button', { name: '新建项目' }).first()).toBeVisible();
     const firstScreenMs = Date.now() - navStart;
     const beforeQuery = wasmRequests.slice();

@@ -16,6 +16,7 @@ import {
   disableNativePicker,
   gotoHash,
   projectPicker,
+  reloadPage,
 } from './helpers';
 
 const PROJECT_NAME = '内置模型项目';
@@ -84,7 +85,7 @@ test.describe('内置模型：自动下载、状态标注与跨会话缓存', ()
     await page.keyboard.press('Escape');
 
     // Act 4：刷新页面（新会话），重新打开下拉，断言仍标注已下载（跨会话缓存）
-    await page.reload();
+    await reloadPage(page);
     await expect(projectPicker(page)).toContainText(PROJECT_NAME);
     await expect(page.locator('.react-flow__node').filter({ hasText: '目标检测' })).toHaveCount(1);
     await page.locator('.react-flow__node').filter({ hasText: '目标检测' }).first().click();

@@ -7,6 +7,7 @@
  */
 import { defineConfig } from '@playwright/test';
 import { APP_BASE_URL } from './e2e/helpers';
+import { E2E_PORT } from './e2e/e2ePort';
 
 export default defineConfig({
   testDir: './e2e',
@@ -29,9 +30,17 @@ export default defineConfig({
   timeout: 90_000,
   expect: { timeout: 15_000 },
   webServer: {
-    // 端口 15173：本机 TCP 动态端口范围为 1024~15000，4173 会被临时出站连接
-    // （msedge 自身外联等）抢占，偶发 ERR_ADDRESS_IN_USE / 空白页——高于动态段上限即免疫。
-    command: 'npm run dev -- --host 127.0.0.1 --port 15173 --strictPort',
+    // 端口按 worktree 目录名自动派生（见 e2e/e2ePort.ts）：
+    // ① 高于本机 TCP 动态端口段（1024~15000），不会被临时出站连接抢占；
+    // ② 不同 worktree 目录名 → 不同端口，多 worktree 并行跑 e2e 不再互相抢 server
+    //   （此前 4173 被别的 worktree 遗留 dev server 占用时，reuseExistingServer
+    //    会复用旧代码服务，表现为「新功能选择器找不到」的假失败）。
+    //
+    // 启动前先跑 3 个 vendor 复制脚本（全部幂等，已存在即跳过）：
+    // public/vendor/* 不入 git（冻结决策 D8），全新 worktree 直接跑 e2e 会因
+    // 缺 opencv.js / ort wasm 出现「视觉库未加载」→ 所有整线运行用例假失败。
+    // 前置到 webServer 命令后，新 worktree 跑 e2e 即自动自愈，无需记忆手动步骤。
+    command: `node scripts/copy-sqlite-wasm.mjs && node scripts/copy-vendor-assets.mjs && node scripts/copy-ort-wasm.mjs && npm run dev -- --host 127.0.0.1 --port ${E2E_PORT} --strictPort`,
     url: APP_BASE_URL,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
