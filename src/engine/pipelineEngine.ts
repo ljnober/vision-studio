@@ -11,6 +11,10 @@
  * - 多输入解析（v1.4）：节点输入按入边逐端口解析（templateMatch 的 tmpl 端口取对应上游输出）；
  *   image 引脚进 ctx.inputs（CvMat），number/table/rects/mask 等结构化引脚进 ctx.values；
  *   常见输出引脚值由 overlay/table 自动派生，执行器可用 NodeResult.values 显式覆盖；
+ * - 引脚值绑定参数（v1.4.1）：输入引脚声明 bindsParam 时，execNode 统一注入——
+ *   该引脚存在连线值且类型安全可转换则以引脚值覆盖 params[bindsParam]（applyPinBindings），
+ *   未连线/转换失败保持参数面板原值；runPipeline 与 runNode 共用 execNode，天然统一生效，
+ *   执行器零改动即消费绑定后的参数；
  * - 任一节点失败/取消即中止后续；结果仅携带 dataURL/overlay/table（Mat 不出引擎）；
  * - Mat 生命周期红线（架构 6.4）：Mat 只活在引擎内；全部节点输出与解码副本在
  *   整线结束/失败/取消时统一 releaseAll（team-lead 批准的「统一回收」模式）；
@@ -84,6 +88,77 @@ function deriveValue(type: PortDataType, produced: NodeResult): unknown {
     default:
       return undefined;
   }
+}
+
+/** 转换后的参数值（NodeParams 的合法取值域）。 */
+type BoundParamValue = Exclude<NodeParams[keyof NodeParams], string[]>;
+
+/**
+ * 把引脚值按目标引脚 dataType 安全转换为参数值；不可转换返回 undefined（放弃覆盖）。
+ * - 'number' / 'any'：Number(value)，非有限数（NaN/Infinity）视为转换失败；
+ * - 'text'：String(value)（null/undefined 由调用方先过滤，不会进入本函数）；
+ * - 其余类型（switch 语义的 boolean、table/rects/mask 结构化值）：本轮不做参数绑定，直接放弃。
+ */
+function convertPinValue(dataType: PortDataType, value: unknown): BoundParamValue | undefined {
+  switch (dataType) {
+    case 'number':
+    case 'any': {
+      if (typeof value === 'boolean') {
+        return undefined;
+      }
+      const num = Number(value);
+      return Number.isFinite(num) ? num : undefined;
+    }
+    case 'text': {
+      if (typeof value === 'string') {
+        return value;
+      }
+      if (typeof value === 'number' || typeof value === 'bigint') {
+        return String(value);
+      }
+      return undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * 引脚值 → 参数绑定（v1.4.1 统一注入点，纯函数）。
+ *
+ * 遍历 node.customPorts 中 direction==='in' 且 bindsParam 非空的端口：
+ * - values 中存在该端口的连线值（未连线时该值不存在 → 跳过，保持参数面板原值生效）；
+ * - 值按引脚 dataType 安全可转换（convertPinValue）→ 以引脚值覆盖 params[bindsParam]；
+ * - 转换失败（NaN / 类型不符）→ 放弃覆盖，同样保持参数面板原值（宁可不生效，不误伤执行）。
+ *
+ * 输入 params 已是调用方的浅拷贝（runPipeline / runNode 的 `{ ...node.params }`），
+ * 本函数不再拷贝、也不修改 node.params 原对象；返回值直接进 ExecutionContext.params。
+ * 表驱动构造覆盖映射、一次性合并：同一参数被多个引脚绑定时按声明序后者生效。
+ */
+export function applyPinBindings(
+  params: NodeParams,
+  node: PipelineNode,
+  values: readonly PortValue[],
+): NodeParams {
+  if (node.customPorts === undefined || values.length === 0) {
+    return params;
+  }
+  const overrides: Record<string, BoundParamValue> = {};
+  for (const port of node.customPorts) {
+    const binds = port.bindsParam;
+    if (port.direction !== 'in' || binds === undefined || binds.length === 0) {
+      continue;
+    }
+    const pinValue = values.find((v) => v.port === port.id);
+    if (pinValue === undefined) {
+      continue;
+    }
+    const converted = convertPinValue(port.dataType, pinValue.value);
+    if (converted !== undefined) {
+      overrides[binds] = converted;
+    }
+  }
+  return Object.keys(overrides).length > 0 ? { ...params, ...overrides } : params;
 }
 
 /** 收集节点全部输出引脚数据（图像口 + 常见输出口 + 自定义输出口）。 */
@@ -224,6 +299,11 @@ export class PipelineEngine {
   /**
    * 执行单个节点。不拥有任何 Mat 所有权（输入来自 resolveInputs，输出进 outputs，
    * 统一由 runPipeline/runNode 的 finally 回收）。DL 节点在此装配 session。
+   *
+   * v1.4.1 引脚值绑定：入参 params 是 node.params 的浅拷贝（paramOverrides 已合并），
+   * 在构造 ctx 前经 applyPinBindings 统一注入「声明了 bindsParam 的输入引脚」的连线值——
+   * 引脚有值时覆盖参数、无值/转换失败时保持原值；runPipeline 与 runNode 都经过本方法，
+   * 绑定语义对整线运行与单节点重跑一致生效，执行器只读 ctx.params 无需感知。
    */
   private async execNode(
     node: PipelineNode,
@@ -236,9 +316,10 @@ export class PipelineEngine {
     onProgress: (ratio: number) => void,
   ): Promise<NodeResult> {
     const tool = this.deps.getTool(node.kind);
+    const boundParams = applyPinBindings(params, node, values);
     const ctx: ExecutionContext = {
       nodeId: node.id,
-      params,
+      params: boundParams,
       inputs,
       values,
       cv,

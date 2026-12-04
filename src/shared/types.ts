@@ -11,6 +11,11 @@
  * 【新增】PortDataType / CustomPort（引脚数据类型与用户自定义引脚）
  * 【修改】PipelineNode 新增可选 customPorts（历史图缺省 = 无自定义引脚，无需迁移）
  * 【不变】v1.3 及更早的全部类型逐字段不变；ErrorCode 仍为 17 枚举。
+ * ── 契约版本 v1.4.1（引脚值绑定参数，主理人批准）────────────────────────
+ * 【修改】CustomPort 新增可选 bindsParam（仅 direction==='in' 有意义）：
+ *         声明该输入引脚收到值后写入节点的哪个参数 key，由引擎统一注入；
+ *         字段缺省行为与 v1.4 完全一致，旧图无需迁移。
+ * 【不变】其余全部类型逐字段不变。
  * ─────────────────────────────────────────────────────────────────────────
  */
 
@@ -161,6 +166,14 @@ export interface CustomPort {
   label: string;
   direction: 'in' | 'out';
   dataType: PortDataType;
+  /**
+   * 【v1.4.1 新增】引脚值 → 参数绑定（仅 direction==='in' 时有意义）：
+   * 声明该输入引脚收到值后写入节点的哪个参数 key（须为该工具 paramSchema 中的字段）。
+   * 引擎在执行节点前统一注入（applyPinBindings）：引脚有连线值时覆盖 params，
+   * 未连线时保持参数面板原值。缺省 = 不绑定，行为与 v1.4 完全一致（旧图兼容）。
+   * 'switch' / table / rects / mask 等类型不参与绑定（UI 不提供入口，引擎侧同样拒绝）。
+   */
+  bindsParam?: string;
 }
 
 /** 节点参数值（UI 可编辑的标量集合）。 */

@@ -220,6 +220,11 @@ export const zhCN = {
     deletePort: '删除引脚',
     portNameRequired: '请输入引脚名称',
     portNameDuplicate: '该引脚名称已存在',
+    /* —— v1.4.1 引脚值绑定参数（不占用上方 ❄ 冻结清单） —— */
+    bindParamLabel: '绑定参数',
+    bindParamNone: '不绑定',
+    bindParamAria: '绑定参数', // e2e getByLabel
+    bindParamBoundPrefix: '已绑定：',
     previewTooltip: '点击放大预览',
     previewAlt: '{title} 预览',
     paletteTitle: '工具块',

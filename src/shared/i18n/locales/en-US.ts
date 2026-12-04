@@ -214,6 +214,11 @@ export const enUS: DeepSame<typeof zhCN> = {
     deletePort: 'Delete pin',
     portNameRequired: 'Enter a pin name',
     portNameDuplicate: 'That pin name already exists',
+    /* Pin-to-param binding (v1.4.1) */
+    bindParamLabel: 'Bind to param',
+    bindParamNone: 'None',
+    bindParamAria: 'Bind to param',
+    bindParamBoundPrefix: 'Bound to:',
     previewTooltip: 'Click to enlarge',
     previewAlt: '{title} preview',
     paletteTitle: 'Tool blocks',
