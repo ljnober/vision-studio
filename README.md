@@ -37,7 +37,7 @@
 
 ## 本地开发
 
-环境要求：Node.js ≥ 20（CI 使用 22）、npm ≥ 10。
+环境要求：Node.js ≥ 20（推荐 24，仓库含 `.nvmrc`；CI 使用 24）、npm ≥ 10。
 
 ```bash
 npm install
