@@ -6,8 +6,9 @@
 import { Buffer } from 'node:buffer';
 import { expect, type Page } from '@playwright/test';
 
-/** 应用地址：与 playwright.config.ts 的 use.baseURL 保持一致（含 Vite base 子路径）。 */
-export const APP_BASE_URL = 'http://127.0.0.1:4173/vision-studio/';
+/** 应用地址：与 playwright.config.ts 的 use.baseURL 保持一致（含 Vite base 子路径）。
+ * 端口 15173 位于本机 TCP 动态端口范围（1024~15000）之外，避免被临时出站连接抢占。 */
+export const APP_BASE_URL = 'http://127.0.0.1:15173/vision-studio/';
 
 /** 上传测试图的固定文件名（缩略图 alt 即该名称）。 */
 export const TEST_IMAGE_NAME = 'e2e-sample.png';

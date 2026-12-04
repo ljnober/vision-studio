@@ -353,4 +353,64 @@ test.describe('vision-studio 常见使用场景', () => {
     const inner = page.locator('.react-flow__node').filter({ hasText: '阈值分割' }).first();
     await expect(inner.getByText('完成', { exact: true })).toBeVisible({ timeout: 60_000 });
   });
+
+  test('UC-12 子图 v1.5.1：锚点重命名 + 展开内联预览 + 两态刷新保持', async ({ page }) => {
+    // —— Arrange：项目 + 含一个「阈值分割」节点的子图（参照 UC-10 的搭建路径）
+    await gotoHash(page, '#/projects');
+    await createProject(page, '子图元信息项目');
+    await openPipelineWithProject(page, '子图元信息项目');
+    await page.getByTestId('palette-create-subgraph').click();
+    await expect(page.getByRole('tab', { name: '子图 1' })).toBeVisible();
+    await addTool(page, '阈值分割');
+
+    // —— Act ①：重命名——回主图，点锚点卡片上的重命名按钮
+    await page.getByRole('tab', { name: '主图' }).click();
+    const anchor = page.locator('.react-flow__node').filter({ hasText: '子图 1' });
+    await expect(anchor).toHaveCount(1);
+    await anchor.getByTestId('subgraph-rename').click();
+
+    // Assert：受控 Dialog 出现，TextField 预填当前标题「子图 1」
+    const renameDialog = page.getByTestId('subgraph-rename-dialog');
+    await expect(renameDialog).toBeVisible();
+    const nameField = renameDialog.getByLabel('子图名称');
+    await expect(nameField).toHaveValue('子图 1');
+
+    // Act ②：空名/纯空格不生效——清空后确定，标题仍为旧值
+    await nameField.fill('   ');
+    await renameDialog.getByRole('button', { name: '确定' }).click();
+    await expect(renameDialog).toBeHidden();
+    await expect(page.getByRole('tab', { name: '子图 1' })).toBeVisible();
+    await expect(page.getByText('子图已重命名')).toHaveCount(0);
+
+    // Act ③：输入新标题「检测子图」并确定（重开 Dialog 的预填应同步为旧标题）
+    await anchor.getByTestId('subgraph-rename').click();
+    await expect(page.getByTestId('subgraph-rename-dialog').getByLabel('子图名称')).toHaveValue('子图 1');
+    await nameField.fill('检测子图');
+    await renameDialog.getByRole('button', { name: '确定' }).click();
+
+    // Assert：Dialog 关闭 + 成功 toast + Tab 条与锚点卡片均显示新标题
+    await expect(renameDialog).toBeHidden();
+    await expect(page.getByText('子图已重命名')).toBeVisible();
+    await expect(page.getByRole('tab', { name: '检测子图' })).toBeVisible();
+    await expect(page.locator('.react-flow__node').filter({ hasText: '检测子图' })).toHaveCount(1);
+
+    // —— Act ④：展开内联预览——锚点卡片展开按钮，子节点摘要列出「阈值分割」
+    const renamedAnchor = page.locator('.react-flow__node').filter({ hasText: '检测子图' });
+    const expandBtn = renamedAnchor.getByTestId('subgraph-expand');
+    await expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
+    await expandBtn.click();
+    await expect(expandBtn).toHaveAttribute('aria-expanded', 'true');
+    await expect(renamedAnchor.getByText('阈值分割', { exact: true })).toBeVisible();
+
+    // —— Assert ⑤：等待 300ms 落库防抖余量后刷新——重命名 + 展开态均保持
+    await page.waitForTimeout(600);
+    await page.reload();
+    await expect(projectPicker(page)).toContainText('子图元信息项目');
+    const anchorAfterReload = page.locator('.react-flow__node').filter({ hasText: '检测子图' });
+    await expect(anchorAfterReload).toHaveCount(1);
+    await expect(page.getByRole('tab', { name: '检测子图' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: '子图 1' })).toHaveCount(0);
+    await expect(anchorAfterReload.getByTestId('subgraph-expand')).toHaveAttribute('aria-expanded', 'true');
+    await expect(anchorAfterReload.getByText('阈值分割', { exact: true })).toBeVisible();
+  });
 });

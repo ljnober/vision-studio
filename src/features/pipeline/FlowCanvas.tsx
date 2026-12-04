@@ -11,6 +11,8 @@
  * - 视口：onMoveEnd → updatePipelineViewport（契约未提供 viewport setter，
  *   由 store 模块导出的辅助函数承载）；
  * - 工具块拖入：onDragOver/onDrop + screenToFlowPosition → store.addNode。
+ * - 锚点展开预览（v1.5.1）：构建 NodeCardData 时把各锚点的子节点摘要
+ *   （标题 + 运行态）与展开切换回调一并下发，NodeCard 不直接订阅全量 nodes。
  *
  * 双主题化（01 §3.3 两条引用路径 + §6 画布专项）：
  * - Background/边/MiniMap nodeColor 为 SVG 属性位/JS 回调（不解析 var()）→
@@ -43,10 +45,18 @@ import 'reactflow/dist/style.css';
 import { useShallow } from 'zustand/react/shallow';
 import { OUTPUT_PORT_ID } from '@shared/constants';
 import { findPort, portsCompatible } from '@shared/contracts/ports';
-import type { NodeId, NodeKind, NodeRunState, NodeRunStatus, PipelineNode, Point2D } from '@shared/types';
+import type {
+  NodeId,
+  NodeKind,
+  NodeRunState,
+  NodeRunStatus,
+  PipelineNode,
+  Point2D,
+} from '@shared/types';
 import { nodeTypes } from './NodeCard';
-import type { NodeCardData } from './NodeCard';
-import { selectPipelineNode, updatePipelineViewport, enterSubgraph, usePipelineStore } from './usePipelineStore';
+import type { NodeCardData, SubgraphChildSummary } from './NodeCard';
+import { nodeTitle } from './nodeTitle';
+import { selectPipelineNode, setSubgraphExpanded, updatePipelineViewport, enterSubgraph, usePipelineStore } from './usePipelineStore';
 import { nodeLayer, visibleEdges, visibleNodes } from './subgraph';
 
 /** 普通节点输入端口 id（与 engine/topoSort 的端口约定一致）。 */
@@ -155,7 +165,9 @@ function toFlowNode(
   selected: boolean,
   measured: RFNode | undefined,
   childCount: number | undefined,
+  children: SubgraphChildSummary[] | undefined,
   onEnterSubgraph: ((id: NodeId) => void) | undefined,
+  onToggleExpanded: ((id: NodeId, expanded: boolean) => void) | undefined,
 ): RFNode<NodeCardData> {
   return {
     id: node.id,
@@ -165,7 +177,16 @@ function toFlowNode(
       node,
       runState,
       // v1.5：子图锚点卡片额外携带内部节点数与进入回调
-      ...(node.kind === 'subgraph' ? { subgraphChildCount: childCount, onEnterSubgraph } : {}),
+      // v1.5.1：再携带展开态、子节点摘要（展开预览）与展开切换回调
+      ...(node.kind === 'subgraph'
+        ? {
+            subgraphChildCount: childCount,
+            onEnterSubgraph,
+            subgraphExpanded: node.expanded,
+            subgraphChildren: children,
+            onToggleExpanded,
+          }
+        : {}),
     },
     selected,
     sourcePosition: Position.Right,
@@ -217,12 +238,17 @@ function FlowCanvasInner(): JSX.Element {
         measuredMap.set(n.id, n);
       }
     }
-    // 子图内部节点计数（锚点卡片展示与进入回调的数据源）
+    // 子图内部节点计数（锚点卡片展示与进入回调的数据源），
+    // v1.5.1 同一处扩展为 childMap：展开态内联预览所需的子节点摘要（标题 + 运行态）。
     const childCountMap = new Map<NodeId, number>();
+    const childMap = new Map<NodeId, SubgraphChildSummary[]>();
     for (const n of allNodes) {
       const layer = n.parentNodeId;
       if (layer !== undefined) {
         childCountMap.set(layer, (childCountMap.get(layer) ?? 0) + 1);
+        const list = childMap.get(layer) ?? [];
+        list.push({ title: nodeTitle(n), status: states[n.id]?.status ?? 'idle' });
+        childMap.set(layer, list);
       }
     }
     setFlowNodes((prev) => {
@@ -235,7 +261,9 @@ function FlowCanvasInner(): JSX.Element {
           node.id === selectedNodeId,
           measured,
           childCountMap.get(node.id),
+          childMap.get(node.id),
           enterSubgraph,
+          setSubgraphExpanded,
         );
       });
     });

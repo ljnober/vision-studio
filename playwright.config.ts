@@ -29,7 +29,9 @@ export default defineConfig({
   timeout: 90_000,
   expect: { timeout: 15_000 },
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 4173 --strictPort',
+    // 端口 15173：本机 TCP 动态端口范围为 1024~15000，4173 会被临时出站连接
+    // （msedge 自身外联等）抢占，偶发 ERR_ADDRESS_IN_USE / 空白页——高于动态段上限即免疫。
+    command: 'npm run dev -- --host 127.0.0.1 --port 15173 --strictPort',
     url: APP_BASE_URL,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

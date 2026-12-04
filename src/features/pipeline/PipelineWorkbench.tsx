@@ -9,6 +9,9 @@
  *   （画布层始终挂载，浮层 pointer-events: none，不阻断工具块拖入落点）；
  * - 承载 PreviewDialog：底部预览条点击缩略图 / 「预览选中节点」按钮 / 画布层派发的
  *   `vs:pipeline:preview` 自定义事件（detail: { nodeId }）三条入口均可放大预览。
+ * - 承载子图重命名 Dialog（v1.5.1）：画布层锚点卡片派发的
+ *   `vs:pipeline:subgraph-rename` 自定义事件（detail: { nodeId }）打开，
+ *   确定后调用 store 的 renameSubgraph（空名安全忽略）并 toast。
  *
  * v1.1 载入入口收敛（QA 架构性问题 #2）：
  * 原先本组件有一个「项目上下文变化即 loadForProject」的兜底 effect，与
@@ -20,8 +23,22 @@
  * - 项目页/顶栏切换项目 → selectProject ✅
  * - 删除当前项目 → deleteProject 显式 `pipelineStore.clear()` ✅（本组件不再兜底）
  */
-import { useEffect, useMemo, useState } from 'react';
-import { Box, Button, Chip, Paper, Stack, Tab, Tabs, Typography } from '@mui/material';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Box,
+  Button,
+  Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Paper,
+  Stack,
+  Tab,
+  Tabs,
+  TextField,
+  Typography,
+} from '@mui/material';
 import AccountTreeOutlined from '@mui/icons-material/AccountTreeOutlined';
 import CreateNewFolderOutlined from '@mui/icons-material/CreateNewFolderOutlined';
 import VisibilityOutlined from '@mui/icons-material/VisibilityOutlined';
@@ -34,6 +51,7 @@ import {
   createSubgraph,
   enterSubgraph,
   exitSubgraph,
+  renameSubgraph,
   selectVisibleNodes,
   usePipelineStore,
 } from './usePipelineStore';
@@ -54,13 +72,19 @@ import ImageGalleryStrip from './ImageGalleryStrip';
 /** 画布层派发预览请求的自定义事件名（点击节点卡片放大预览）。 */
 const PREVIEW_EVENT = 'vs:pipeline:preview';
 
-/** 预览请求事件 detail 结构。 */
+/** 【v1.5.1】画布层派发子图重命名请求的自定义事件名（锚点卡片重命名按钮）。 */
+const SUBGRAPH_RENAME_EVENT = 'vs:pipeline:subgraph-rename';
+
+/** 预览请求事件 detail 结构（重命名请求 detail 同构，共用 isNodeDetailEvent 判定）。 */
 interface PreviewEventDetail {
   nodeId: NodeId;
 }
 
-/** 判断事件是否为预览请求（跨层通信的鸭子类型判定）。 */
-function isPreviewEvent(event: Event): event is CustomEvent<PreviewEventDetail> {
+/**
+ * 判断事件是否为预览请求（跨层通信的鸭子类型判定）。
+ * 预览与重命名请求的 detail 均为 { nodeId }，共用同一判定。
+ */
+function isNodeDetailEvent(event: Event): event is CustomEvent<PreviewEventDetail> {
   const detail = (event as CustomEvent<PreviewEventDetail>).detail;
   return (
     typeof detail === 'object' &&
@@ -101,6 +125,20 @@ export default function PipelineWorkbench(): JSX.Element {
 
   const [previewNodeId, setPreviewNodeId] = useState<NodeId | null>(null);
 
+  /** 【v1.5.1】重命名 Dialog 的目标锚点 id；null = 关闭。 */
+  const [renameTargetId, setRenameTargetId] = useState<NodeId | null>(null);
+  /** 【v1.5.1】重命名输入草稿（响应式订阅元数据标题，重命名后文本同步刷新）。 */
+  const [renameDraft, setRenameDraft] = useState('');
+  // 响应式订阅目标锚点的元数据标题：外部改名（如他处重命名）时 Dialog 文本同步
+  const renameTargetTitle = usePipelineStore((s) =>
+    renameTargetId === null ? undefined : s.subgraphs.find((meta) => meta.id === renameTargetId)?.title,
+  );
+  useEffect(() => {
+    if (renameTargetId !== null) {
+      setRenameDraft(renameTargetTitle ?? '');
+    }
+  }, [renameTargetId, renameTargetTitle]);
+
   // 批量运行 driver：控制条与 gallery 的共享动作入口（状态经 useBatchRunStore 解耦）
   const batchRun = useBatchRunController();
 
@@ -128,16 +166,50 @@ export default function PipelineWorkbench(): JSX.Element {
     toast(t('pipeline.subgraph.created', { title: anchor.title ?? '' }), 'success');
   };
 
+  /** 【v1.5.1】重命名确定：store 落库（空名/纯空格安全忽略）→ toast → 关闭。 */
+  const handleRenameConfirm = useCallback((): void => {
+    if (renameTargetId === null) {
+      return;
+    }
+    const previousTitle = renameTargetTitle ?? '';
+    renameSubgraph(renameTargetId, renameDraft);
+    const nextTitle = usePipelineStore
+      .getState()
+      .subgraphs.find((meta) => meta.id === renameTargetId)?.title;
+    if (nextTitle !== undefined && nextTitle !== previousTitle) {
+      toast(t('pipeline.subgraph.renamed'), 'success');
+    }
+    setRenameTargetId(null);
+  }, [renameDraft, renameTargetId, renameTargetTitle, t, toast]);
+
+  /** 【v1.5.1】重命名取消：放弃草稿并关闭（不落库）。 */
+  const handleRenameCancel = useCallback((): void => {
+    setRenameTargetId(null);
+  }, []);
+
   /** 订阅画布层的预览请求事件。 */
   useEffect(() => {
     const handler = (event: Event): void => {
-      if (isPreviewEvent(event)) {
+      if (isNodeDetailEvent(event)) {
         setPreviewNodeId(event.detail.nodeId);
       }
     };
     window.addEventListener(PREVIEW_EVENT, handler);
     return () => {
       window.removeEventListener(PREVIEW_EVENT, handler);
+    };
+  }, []);
+
+  /** 【v1.5.1】订阅画布层的子图重命名请求事件（锚点卡片按钮派发）。 */
+  useEffect(() => {
+    const handler = (event: Event): void => {
+      if (isNodeDetailEvent(event)) {
+        setRenameTargetId(event.detail.nodeId);
+      }
+    };
+    window.addEventListener(SUBGRAPH_RENAME_EVENT, handler);
+    return () => {
+      window.removeEventListener(SUBGRAPH_RENAME_EVENT, handler);
     };
   }, []);
 
@@ -339,6 +411,38 @@ export default function PipelineWorkbench(): JSX.Element {
       )}
 
       <PreviewDialog nodeId={previewNodeId} onClose={() => setPreviewNodeId(null)} />
+
+      {/* 【v1.5.1】子图重命名 Dialog：预填元数据标题，确定调 renameSubgraph（空名安全忽略） */}
+      <Dialog
+        open={renameTargetId !== null}
+        onClose={handleRenameCancel}
+        maxWidth="xs"
+        fullWidth
+        data-testid="subgraph-rename-dialog"
+      >
+        <DialogTitle>{t('pipeline.subgraph.rename')}</DialogTitle>
+        <DialogContent>
+          <TextField
+            autoFocus
+            fullWidth
+            margin="dense"
+            label={t('pipeline.subgraph.renamePromptLabel')}
+            value={renameDraft}
+            onChange={(event) => setRenameDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                handleRenameConfirm();
+              }
+            }}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={handleRenameCancel}>{t('common.cancel')}</Button>
+          <Button variant="contained" onClick={handleRenameConfirm}>
+            {t('common.confirm')}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {/* 播放器式批量运行：控制条在上、图像 gallery 在下（页面最底部） */}
       <BatchRunBar actions={batchRun} total={batchRunList.length} />

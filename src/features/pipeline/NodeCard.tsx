@@ -9,6 +9,10 @@
  * - 选中态：React Flow 通过 NodeProps.selected 传入，本组件据此高亮边框。
  * - 预览入口：点击卡片上的预览缩略图 → 派发 `vs:pipeline:preview` 自定义事件，
  *   由 PipelineWorkbench 监听并打开 PreviewDialog（跨层通信，不直接引用面板层组件）。
+ * - 重命名入口（v1.5.1）：锚点卡片上的重命名按钮 → 派发 `vs:pipeline:subgraph-rename`
+ *   自定义事件，由 PipelineWorkbench 监听并打开重命名 Dialog（同一跨层通信模式）。
+ * - 展开预览（v1.5.1）：锚点卡片可切换展开态（expanded 随图落库，刷新后保持），
+ *   展开时由 FlowCanvas 下发的子节点摘要内联呈现（状态色点 + 标题）。
  *
  * 双主题化（01 §3.5 迁移清单 + §6.2 要点 3）：
  * - 选中 boxShadow → var(--vs-node-ring) + token 阴影；标题条 → --vs-bg-selected/--vs-node-titlebar；
@@ -18,8 +22,11 @@
  * 只读取注册表元信息（@domain/tools 的 getTool）与 store 下发的运行态快照。
  */
 import { Fragment, memo, useCallback } from 'react';
-import { Box, Chip, Tooltip, Typography } from '@mui/material';
+import { Box, Chip, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import AccountTreeOutlined from '@mui/icons-material/AccountTreeOutlined';
+import EditOutlined from '@mui/icons-material/EditOutlined';
+import ExpandLessOutlined from '@mui/icons-material/ExpandLessOutlined';
+import ExpandMoreOutlined from '@mui/icons-material/ExpandMoreOutlined';
 import OpenInNewOutlined from '@mui/icons-material/OpenInNewOutlined';
 import { Handle, Position } from 'reactflow';
 import type { NodeProps } from 'reactflow';
@@ -53,8 +60,16 @@ const PORT_ROW_GAP = 22;
 /** 画布层派发预览请求的自定义事件名（与 PipelineWorkbench 监听保持一致）。 */
 export const PREVIEW_EVENT = 'vs:pipeline:preview';
 
+/** 【v1.5.1】画布层派发子图重命名请求的自定义事件名（与 PipelineWorkbench 监听保持一致）。 */
+export const SUBGRAPH_RENAME_EVENT = 'vs:pipeline:subgraph-rename';
+
 /** 预览请求事件 detail 结构。 */
 interface PreviewEventDetail {
+  nodeId: NodeId;
+}
+
+/** 重命名请求事件 detail 结构。 */
+interface RenameEventDetail {
   nodeId: NodeId;
 }
 
@@ -79,7 +94,33 @@ export interface NodeCardData {
   /** 【v1.5】子图锚点专用：内部节点数与进入子图的回调（双击/按钮进入 Tab）。 */
   subgraphChildCount?: number;
   onEnterSubgraph?: (id: NodeId) => void;
+  /** 【v1.5.1】锚点展开态（随图持久化；缺省 = 收起）。 */
+  subgraphExpanded?: boolean;
+  /** 【v1.5.1】展开态内联预览的子节点摘要（标题 + 运行状态）；空子图为空数组。 */
+  subgraphChildren?: SubgraphChildSummary[];
+  /** 【v1.5.1】切换锚点展开态（状态改写与落库由 store.setSubgraphExpanded 承载）。 */
+  onToggleExpanded?: (id: NodeId, expanded: boolean) => void;
 }
+
+/** 【v1.5.1】锚点展开态内联预览的子节点行（由 FlowCanvas 从 store 派生，卡片自身不订阅全量 nodes）。 */
+export interface SubgraphChildSummary {
+  /** 子节点显示名（nodeTitle 统一口径：用户别名 > 注册表标题）。 */
+  title: string;
+  /** 运行状态（缺省 idle），仅用于状态色点着色。 */
+  status: NodeRunStatus;
+}
+
+/** 展开预览子节点行的状态色点（与上方状态徽标 STATUS_COLOR 同源映射）。 */
+const STATUS_DOT_COLOR: Record<
+  NodeRunStatus,
+  'text.disabled' | 'info.main' | 'success.main' | 'error.main' | 'warning.main'
+> = {
+  idle: 'text.disabled',
+  running: 'info.main',
+  ok: 'success.main',
+  error: 'error.main',
+  cancelled: 'warning.main',
+};
 
 /** 兜底元信息（工具块未注册时的最小可展示内容）。 */
 const FALLBACK_META: ToolMeta = {
@@ -114,7 +155,15 @@ const portLabelSx = {
  * @param selected React Flow 选中态（点击节点后为 true）
  */
 function NodeCardComponent({ data, selected }: NodeProps<NodeCardData>): JSX.Element {
-  const { node, runState, subgraphChildCount, onEnterSubgraph } = data;
+  const {
+    node,
+    runState,
+    subgraphChildCount,
+    onEnterSubgraph,
+    subgraphExpanded,
+    subgraphChildren,
+    onToggleExpanded,
+  } = data;
   const meta = readMeta(node);
   const isSubgraphAnchor = node.kind === 'subgraph';
   const status: NodeRunStatus = runState?.status ?? 'idle';
@@ -146,6 +195,25 @@ function NodeCardComponent({ data, selected }: NodeProps<NodeCardData>): JSX.Ele
       window.dispatchEvent(new CustomEvent<PreviewEventDetail>(PREVIEW_EVENT, { detail }));
     },
     [node.id],
+  );
+
+  /** 【v1.5.1】派发重命名请求事件（由 PipelineWorkbench 打开重命名 Dialog）。 */
+  const handleRenameRequest = useCallback(
+    (event: React.MouseEvent): void => {
+      event.stopPropagation();
+      const detail: RenameEventDetail = { nodeId: node.id };
+      window.dispatchEvent(new CustomEvent<RenameEventDetail>(SUBGRAPH_RENAME_EVENT, { detail }));
+    },
+    [node.id],
+  );
+
+  /** 【v1.5.1】切换锚点展开态（expanded 随图落库，刷新后保持）。 */
+  const handleToggleExpanded = useCallback(
+    (event: React.MouseEvent): void => {
+      event.stopPropagation();
+      onToggleExpanded?.(node.id, !(subgraphExpanded ?? false));
+    },
+    [node.id, onToggleExpanded, subgraphExpanded],
   );
 
   /** 【v1.5】双击子图锚点进入子图 Tab 编辑。 */
@@ -218,6 +286,17 @@ function NodeCardComponent({ data, selected }: NodeProps<NodeCardData>): JSX.Ele
               label={t('pipeline.subgraph.nodeCount', { count: subgraphChildCount ?? 0 })}
             />
             <Box sx={{ flex: 1 }} />
+            <Tooltip title={t('pipeline.subgraph.rename')}>
+              <IconButton
+                data-testid="subgraph-rename"
+                size="small"
+                aria-label={t('pipeline.subgraph.renameAria')}
+                onClick={handleRenameRequest}
+                sx={{ p: 0.25 }}
+              >
+                <EditOutlined sx={{ fontSize: 16 }} />
+              </IconButton>
+            </Tooltip>
             <Tooltip title={t('pipeline.subgraph.enterTooltip')}>
               <OpenInNewOutlined
                 data-testid="subgraph-enter"
@@ -252,6 +331,55 @@ function NodeCardComponent({ data, selected }: NodeProps<NodeCardData>): JSX.Ele
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
             {t('pipeline.subgraph.anchorHint')}
           </Typography>
+          {/* 【v1.5.1】展开态内联预览：切换按钮 + 子节点摘要列表（expanded 随图落库） */}
+          <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <Tooltip
+              title={t(subgraphExpanded ? 'pipeline.subgraph.collapseTooltip' : 'pipeline.subgraph.expandTooltip')}
+            >
+              <IconButton
+                data-testid="subgraph-expand"
+                size="small"
+                aria-label={t('pipeline.subgraph.expandTooltip')}
+                aria-expanded={subgraphExpanded ?? false}
+                onClick={handleToggleExpanded}
+                sx={{ p: 0.25 }}
+              >
+                {subgraphExpanded ? (
+                  <ExpandLessOutlined sx={{ fontSize: 16 }} />
+                ) : (
+                  <ExpandMoreOutlined sx={{ fontSize: 16 }} />
+                )}
+              </IconButton>
+            </Tooltip>
+          </Box>
+          {subgraphExpanded && (
+            <Box sx={{ pt: 0.5 }}>
+              {(subgraphChildren ?? []).length === 0 ? (
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                  {t('pipeline.subgraph.childrenEmpty')}
+                </Typography>
+              ) : (
+                <Stack spacing={0.25} sx={{ maxHeight: 128, overflowY: 'auto' }}>
+                  {(subgraphChildren ?? []).map((child) => (
+                    <Box key={child.title} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      <Box
+                        sx={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: '50%',
+                          flexShrink: 0,
+                          bgcolor: STATUS_DOT_COLOR[child.status],
+                        }}
+                      />
+                      <Typography variant="caption" color="text.primary" noWrap>
+                        {child.title}
+                      </Typography>
+                    </Box>
+                  ))}
+                </Stack>
+              )}
+            </Box>
+          )}
         </Box>
       )}
 

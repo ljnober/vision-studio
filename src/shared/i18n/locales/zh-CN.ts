@@ -244,6 +244,13 @@ export const zhCN = {
       layerEmptyTitle: '子图为空',
       layerEmptyDescription: '从左侧工具面板点击或拖入工具块搭建这个子图',
       crossLayer: '不能连接不同图层的节点',
+      rename: '重命名子图',
+      renameAria: '重命名子图',
+      renamePromptLabel: '子图名称',
+      renamed: '子图已重命名',
+      expandTooltip: '展开预览',
+      collapseTooltip: '收起预览',
+      childrenEmpty: '子图为空',
     },
     /* —— 播放器式批量运行（gallery 功能新增，不占用上方 ❄ 冻结清单） —— */
     gallery: {

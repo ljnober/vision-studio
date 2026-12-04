@@ -238,6 +238,13 @@ export const enUS: DeepSame<typeof zhCN> = {
       layerEmptyTitle: 'Subgraph is empty',
       layerEmptyDescription: 'Click or drag tool blocks from the palette to build this subgraph',
       crossLayer: 'Cannot connect nodes in different layers',
+      rename: 'Rename subgraph',
+      renameAria: 'Rename subgraph',
+      renamePromptLabel: 'Subgraph name',
+      renamed: 'Subgraph renamed',
+      expandTooltip: 'Expand preview',
+      collapseTooltip: 'Collapse preview',
+      childrenEmpty: 'Subgraph is empty',
     },
     /* —— Player-style batch run (gallery feature) —— */
     gallery: {

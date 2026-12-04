@@ -583,6 +583,23 @@ export function renameSubgraph(id: NodeId, title: string): void {
 }
 
 /**
+ * 设置子图锚点的展开态（v1.5.1）：true = 锚点卡片内联预览内部节点列表。
+ * 状态写入 PipelineNode.expanded 并经 persistGraph 唯一入口落库（刷新后保持）。
+ * 锚点不存在（已被删）或状态未变化时静默忽略（避免无意义的落库）。
+ */
+export function setSubgraphExpanded(id: NodeId, expanded: boolean): void {
+  const anchor = usePipelineStore.getState().nodes.find((n) => n.id === id && n.kind === 'subgraph');
+  if (anchor === undefined || anchor.expanded === expanded) {
+    return;
+  }
+  usePipelineStore.setState((s) => ({
+    nodes: s.nodes.map((n) => (n.id === id && n.kind === 'subgraph' ? { ...n, expanded } : n)),
+  }));
+  const after = usePipelineStore.getState();
+  persistGraph(after.projectId, after.nodes, after.edges, after.subgraphs, after.activeSubgraphId, after.viewport);
+}
+
+/**
  * 把主图上选中的若干普通节点「移入」指定子图（v1.5）：
  * 改写 parentNodeId，触及这些节点的边保持不变（跨层边在展平后自然成立）。
  * 运行态与代次一并失效（图结构已变化）。
