@@ -11,9 +11,20 @@ import type {
   NodeKind,
   NodeParams,
   ParamValue,
+  PortDataType,
   PreviewPayload,
   TableRow,
 } from '../types';
+
+/**
+ * 非图像引脚数据（v1.4）：图像引脚仍走 CvMat（ctx.inputs / NodeResult.outputs），
+ * number/text/table/rects/mask 等结构化引脚经本结构与引擎双向传递。
+ */
+export interface PortValue {
+  port: string;
+  type: PortDataType;
+  value: unknown;
+}
 
 /** 参数面板字段声明（ParamPanel 完全由它驱动，零硬编码）。 */
 export interface ParamField {
@@ -50,6 +61,8 @@ export interface ExecutionContext {
   params: NodeParams;
   /** 输入 Mat（引擎保证为独立副本，执行器可以在 run 内 delete 消耗它们） */
   inputs: readonly { port: string; mat: CvMat }[];
+  /** 【v1.4】非图像输入引脚值；缺省表示上游只有图像输入（旧执行器无需感知） */
+  values?: readonly PortValue[];
   /** 传统节点必注入；DL 节点为 null */
   cv: CvModule | null;
   /** DL 节点必注入（已加载的推理会话）；传统节点为 null */
@@ -65,8 +78,10 @@ export interface ExecutionContext {
 
 /** 执行结果：引擎负责释放 outputs 与生成预览。 */
 export interface NodeResult {
-  /** 必须全部为本次新分配的 Mat；键=输出端口 id（P0 固定 'out'） */
+  /** 必须全部为本次新分配的 Mat；键=输出端口 id（v1.4 允许自定义图像输出口，主口仍为 'out'） */
   outputs: readonly { port: string; mat: CvMat }[];
+  /** 【v1.4】执行器显式产出的非图像引脚值；缺省时引擎从 overlay/table 自动派生常见输出 */
+  values?: readonly PortValue[];
   overlay?: PreviewPayload;
   table?: TableRow[];
 }

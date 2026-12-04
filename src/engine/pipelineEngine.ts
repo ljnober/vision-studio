@@ -8,7 +8,9 @@
  * - runPipeline：拓扑序逐节点执行；入度 0 节点自动接当前选中图像（D4）；
  * - runNode：单节点沿上游链完整重跑（D5）；paramOverrides 仅作用于目标节点本次执行；
  * - Mat 通货：源图像经 deps.loadImage → matFromImage 解码为 BGR Mat（D2）；
- * - 多输入解析：节点输入按入边逐端口解析（templateMatch 的 tmpl 端口取对应上游输出）；
+ * - 多输入解析（v1.4）：节点输入按入边逐端口解析（templateMatch 的 tmpl 端口取对应上游输出）；
+ *   image 引脚进 ctx.inputs（CvMat），number/table/rects/mask 等结构化引脚进 ctx.values；
+ *   常见输出引脚值由 overlay/table 自动派生，执行器可用 NodeResult.values 显式覆盖；
  * - 任一节点失败/取消即中止后续；结果仅携带 dataURL/overlay/table（Mat 不出引擎）；
  * - Mat 生命周期红线（架构 6.4）：Mat 只活在引擎内；全部节点输出与解码副本在
  *   整线结束/失败/取消时统一 releaseAll（team-lead 批准的「统一回收」模式）；
@@ -19,6 +21,12 @@ import { topoSort, upstreamOrder, validateGraph } from './topoSort';
 import { matFromImage, matToDataUrl, releaseAll } from './cv/matUtils';
 import { errInvalidParams, toAppError } from '@shared/errors';
 import { OUTPUT_PORT_ID, PREVIEW_MAX_SIZE } from '@shared/constants';
+import {
+  countFromOutput,
+  masksFromOutput,
+  outputPortsFor,
+  rectsFromOutput,
+} from '@shared/contracts/ports';
 import type { CvMat, CvModule } from './cv/cvTypes';
 import type {
   EngineDeps,
@@ -35,11 +43,106 @@ import type {
   NodeRunState,
   PipelineGraph,
   PipelineNode,
+  PortDataType,
 } from '@shared/types';
-import type { ExecutionContext, NodeResult } from '@shared/contracts/executor';
+import type { ExecutionContext, NodeResult, PortValue } from '@shared/contracts/executor';
 
 /** DL 节点种类（会话装配判定用）。 */
 const DL_KINDS: readonly NodeKind[] = ['onnxDetect', 'onnxSegment'];
+
+/** 单个引脚承载的数据：image 引脚 value 为 CvMat，其余为结构化值。 */
+interface PortData {
+  type: PortDataType;
+  value: unknown;
+}
+
+/** 节点 id → 输出引脚表（v1.4 替代原先的 Map<NodeId, CvMat>）。 */
+type OutputMap = Map<NodeId, Map<string, PortData>>;
+
+/**
+ * 由 overlay/table 派生某个非图像引脚的默认值。
+ * 与 @shared/contracts/ports 的常见输出引脚目录一一对应；执行器显式
+ * 给出同名 PortValue 时优先采用显式值。
+ */
+function deriveValue(type: PortDataType, produced: NodeResult): unknown {
+  const count = countFromOutput(produced.overlay, produced.table);
+  switch (type) {
+    case 'image':
+      return undefined;
+    case 'number':
+      return count;
+    case 'text':
+      return `共 ${count} 项结果`;
+    case 'table':
+      return produced.table ?? [];
+    case 'rects':
+      return rectsFromOutput(produced.overlay);
+    case 'mask':
+      return masksFromOutput(produced.overlay);
+    case 'any':
+      return count;
+    default:
+      return undefined;
+  }
+}
+
+/** 收集节点全部输出引脚数据（图像口 + 常见输出口 + 自定义输出口）。 */
+function collectPortData(node: PipelineNode, produced: NodeResult): Map<string, PortData> {
+  const data = new Map<string, PortData>();
+  for (const out of produced.outputs) {
+    data.set(out.port, { type: 'image', value: out.mat });
+  }
+  const mainImage =
+    produced.outputs.find((o) => o.port === OUTPUT_PORT_ID)?.mat ?? produced.outputs[0]?.mat;
+  const explicit = new Map((produced.values ?? []).map((v) => [v.port, v]));
+
+  for (const pin of outputPortsFor(node)) {
+    if (data.has(pin.id)) {
+      // 执行器已显式输出同名图像口（保持原语义，不覆盖）
+      continue;
+    }
+    if (pin.dataType === 'image') {
+      // 自定义图像输出口 / 未显式输出的主口：复用主图像 Mat（同一对象，统一回收时去重）
+      if (mainImage !== undefined) {
+        data.set(pin.id, { type: 'image', value: mainImage });
+      }
+      continue;
+    }
+    const given = explicit.get(pin.id);
+    data.set(pin.id, {
+      type: pin.dataType,
+      value: given === undefined ? deriveValue(pin.dataType, produced) : given.value,
+    });
+  }
+  return data;
+}
+
+/** 取节点用于预览的主图像 Mat（优先 'out' 口，兼容执行器只返回首个图像口的旧实现）。 */
+function previewMatOf(data: Map<string, PortData>): CvMat | undefined {
+  const main = data.get(OUTPUT_PORT_ID);
+  if (main?.type === 'image') {
+    return main.value as CvMat;
+  }
+  for (const port of data.values()) {
+    if (port.type === 'image') {
+      return port.value as CvMat;
+    }
+  }
+  return undefined;
+}
+
+/** 汇总输出表中所有图像 Mat（去重），供统一回收使用。 */
+function matsOf(outputs: OutputMap): CvMat[] {
+  const mats = new Set<CvMat>();
+  for (const ports of outputs.values()) {
+    for (const port of ports.values()) {
+      if (port.type === 'image') {
+        mats.add(port.value as CvMat);
+      }
+    }
+  }
+  return [...mats];
+}
 
 /**
  * 流水线执行引擎。
@@ -67,35 +170,44 @@ export class PipelineEngine {
   }
 
   /**
-   * 解析单节点输入：按入边逐端口取上游输出；入度 0 节点解码源图像（D4）。
-   * 返回 [inputs, 新解码的 Mat]（解码副本由调用方纳入统一回收）。
+   * 解析单节点输入：按入边逐端口取上游输出（v1.4：image 引脚进 inputs，
+   * 结构化引脚进 values）；入度 0 节点解码源图像（D4）。
+   * 返回 [inputs, values]；新解码的 Mat 由调用方纳入统一回收。
    */
   private async resolveInputs(
     graph: PipelineGraph,
     node: PipelineNode,
-    outputs: Map<NodeId, CvMat>,
+    outputs: OutputMap,
     imageId: ImageId,
     cv: CvModule,
     metaRef: { current: ImageAssetMeta },
     decoded: CvMat[],
-  ): Promise<{ port: string; mat: CvMat }[]> {
+  ): Promise<{ inputs: { port: string; mat: CvMat }[]; values: PortValue[] }> {
     const inputs: { port: string; mat: CvMat }[] = [];
+    const values: PortValue[] = [];
     let hasMain = false;
     for (const edge of graph.edges) {
       if (edge.target !== node.id) {
         continue;
       }
-      const upstream = outputs.get(edge.source);
-      if (!upstream) {
-        throw errInvalidParams(`节点 ${node.id} 的上游输出缺失（${edge.source}）`);
+      const produced = outputs.get(edge.source);
+      const data = produced?.get(edge.sourcePort);
+      if (data === undefined) {
+        throw errInvalidParams(
+          `节点 ${node.id} 的上游引脚输出缺失（${edge.source}.${edge.sourcePort}）`,
+        );
       }
-      inputs.push({ port: edge.targetPort, mat: upstream });
-      if (edge.targetPort === 'in') {
-        hasMain = true;
+      if (data.type === 'image') {
+        inputs.push({ port: edge.targetPort, mat: data.value as CvMat });
+        if (edge.targetPort === 'in') {
+          hasMain = true;
+        }
+      } else {
+        values.push({ port: edge.targetPort, type: data.type, value: data.value });
       }
     }
     if (!hasMain) {
-      // 入度 0（或仅模板口有入边）：接入源图像（D4）
+      // 入度 0（或仅模板口/自定义口有入边）：接入源图像（D4）
       const { meta, bitmap } = await this.deps.loadImage(imageId);
       metaRef.current = meta;
       try {
@@ -106,7 +218,7 @@ export class PipelineEngine {
         bitmap.close();
       }
     }
-    return inputs;
+    return { inputs, values };
   }
 
   /**
@@ -116,6 +228,7 @@ export class PipelineEngine {
   private async execNode(
     node: PipelineNode,
     inputs: { port: string; mat: CvMat }[],
+    values: readonly PortValue[],
     cv: CvModule,
     imageMeta: ImageAssetMeta,
     params: NodeParams,
@@ -127,6 +240,7 @@ export class PipelineEngine {
       nodeId: node.id,
       params,
       inputs,
+      values,
       cv,
       session: null,
       modelBytes: null,
@@ -167,7 +281,7 @@ export class PipelineEngine {
     const cv = await this.ensureCv();
     const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
 
-    const outputs = new Map<NodeId, CvMat>();
+    const outputs: OutputMap = new Map();
     const decoded: CvMat[] = [];
     const results: Record<NodeId, NodeExecResult> = {};
     const metaRef: { current: ImageAssetMeta } = {
@@ -198,16 +312,21 @@ export class PipelineEngine {
         hooks?.onNodeState?.(nodeId, { status: 'running' });
         const started = performance.now();
         try {
-          const inputs = await this.resolveInputs(graph, node, outputs, imageId, cv, metaRef, decoded);
+          const { inputs, values } = await this.resolveInputs(
+            graph, node, outputs, imageId, cv, metaRef, decoded,
+          );
           const params: NodeParams = { ...node.params };
-          const produced = await this.execNode(node, inputs, cv, metaRef.current, params, signal, () => {});
-          const outEntry = produced.outputs.find((o) => o.port === OUTPUT_PORT_ID) ?? produced.outputs[0];
-          if (!outEntry) {
-            throw errInvalidParams(`执行器未返回输出（${node.kind}）`);
+          const produced = await this.execNode(
+            node, inputs, values, cv, metaRef.current, params, signal, () => {},
+          );
+          const portData = collectPortData(node, produced);
+          const outMat = previewMatOf(portData);
+          if (outMat === undefined) {
+            throw errInvalidParams(`执行器未返回图像输出（${node.kind}）`);
           }
-          outputs.set(nodeId, outEntry.mat);
+          outputs.set(nodeId, portData);
           // 预览 dataURL（≤480px JPEG）经 NodeRunState 事件送达 UI
-          const previewUrl = await matToDataUrl(cv, outEntry.mat, PREVIEW_MAX_SIZE, 0.8);
+          const previewUrl = await matToDataUrl(cv, outMat, PREVIEW_MAX_SIZE, 0.8);
           const result: NodeExecResult = {
             nodeId,
             status: 'ok',
@@ -248,8 +367,8 @@ export class PipelineEngine {
         totalDurationMs: performance.now() - startedAll,
       };
     } finally {
-      // Mat 生命周期红线：整线结束/失败/取消统一回收
-      releaseAll([...outputs.values(), ...decoded]);
+      // Mat 生命周期红线：整线结束/失败/取消统一回收（含自定义图像输出口）
+      releaseAll([...matsOf(outputs), ...decoded]);
       outputs.clear();
       decoded.length = 0;
     }
@@ -277,7 +396,7 @@ export class PipelineEngine {
     const cv = await this.ensureCv();
     const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
 
-    const outputs = new Map<NodeId, CvMat>();
+    const outputs: OutputMap = new Map();
     const decoded: CvMat[] = [];
     const metaRef: { current: ImageAssetMeta } = {
       current: {
@@ -312,22 +431,27 @@ export class PipelineEngine {
         opts.hooks?.onNodeState?.(id, { status: 'running' });
         const started = performance.now();
         try {
-          const inputs = await this.resolveInputs(graph, node, outputs, imageId, cv, metaRef, decoded);
+          const { inputs, values } = await this.resolveInputs(
+            graph, node, outputs, imageId, cv, metaRef, decoded,
+          );
           // paramOverrides 仅作用于目标节点（D5 语义）
           const params: NodeParams = isTarget
             ? { ...node.params, ...(opts.paramOverrides?.[id] ?? {}) }
             : { ...node.params };
-          const produced = await this.execNode(node, inputs, cv, metaRef.current, params, signal, () => {});
-          const outEntry = produced.outputs.find((o) => o.port === OUTPUT_PORT_ID) ?? produced.outputs[0];
-          if (!outEntry) {
-            throw errInvalidParams(`执行器未返回输出（${node.kind}）`);
+          const produced = await this.execNode(
+            node, inputs, values, cv, metaRef.current, params, signal, () => {},
+          );
+          const portData = collectPortData(node, produced);
+          const outMat = previewMatOf(portData);
+          if (outMat === undefined) {
+            throw errInvalidParams(`执行器未返回图像输出（${node.kind}）`);
           }
           if (isTarget) {
             // 目标节点输出仅用于生成本次预览，无需传给下游：预览生成后立即回收，
             // 避免每次「运行选中节点」泄漏一个图像级 Mat。
             // 该 Mat 不在 outputs/decoded 中，finally 的 releaseAll 不会重复释放。
             try {
-              const previewUrl = await matToDataUrl(cv, outEntry.mat, PREVIEW_MAX_SIZE, 0.8);
+              const previewUrl = await matToDataUrl(cv, outMat, PREVIEW_MAX_SIZE, 0.8);
               final = {
                 nodeId: id,
                 status: 'ok',
@@ -345,12 +469,12 @@ export class PipelineEngine {
               opts.hooks?.onNodeState?.(id, state);
             } finally {
               // releaseAll 内置 isDeleted 判定，重复释放也不会抛错
-              releaseAll([outEntry.mat]);
+              releaseAll([...matsOf(new Map([[id, portData]]))]);
             }
             break;
           }
           // 上游节点：输出供下游消费
-          outputs.set(id, outEntry.mat);
+          outputs.set(id, portData);
           const state: NodeRunState = { status: 'ok', durationMs: performance.now() - started };
           if (produced.overlay) {
             state.overlay = produced.overlay;
@@ -378,7 +502,7 @@ export class PipelineEngine {
       }
       return final;
     } finally {
-      releaseAll([...outputs.values(), ...decoded]);
+      releaseAll([...matsOf(outputs), ...decoded]);
       outputs.clear();
       decoded.length = 0;
     }

@@ -42,6 +42,7 @@ import type {
 import 'reactflow/dist/style.css';
 import { useShallow } from 'zustand/react/shallow';
 import { OUTPUT_PORT_ID } from '@shared/constants';
+import { findPort, portsCompatible } from '@shared/contracts/ports';
 import type { NodeId, NodeKind, NodeRunState, NodeRunStatus, PipelineNode, Point2D } from '@shared/types';
 import { nodeTypes } from './NodeCard';
 import type { NodeCardData } from './NodeCard';
@@ -322,6 +323,31 @@ function FlowCanvasInner(): JSX.Element {
     [connect],
   );
 
+  /**
+   * 连线拖拽时的即时类型校验（v1.4）：引脚存在 + 数据类型兼容。
+   * 不兼容的端点直接不允许落下；store.connect 侧仍保留完整校验作为最终防线。
+   */
+  const isValidConnection = useCallback(
+    (connection: Connection): boolean => {
+      if (connection.source === null || connection.target === null) {
+        return false;
+      }
+      const source = storeNodes.find((n) => n.id === connection.source);
+      const target = storeNodes.find((n) => n.id === connection.target);
+      if (source === undefined || target === undefined) {
+        return false;
+      }
+      const sourcePort = findPort(source, 'out', connection.sourceHandle ?? OUTPUT_PORT_ID);
+      const targetPort = findPort(target, 'in', connection.targetHandle ?? INPUT_PORT_ID);
+      return (
+        sourcePort !== undefined &&
+        targetPort !== undefined &&
+        portsCompatible(sourcePort, targetPort)
+      );
+    },
+    [storeNodes],
+  );
+
   /** 点击节点：同步选中态到 store（参数面板据此联动）。 */
   const handleNodeClick = useCallback(
     (_event: React.MouseEvent, node: RFNode): void => {
@@ -428,6 +454,7 @@ function FlowCanvasInner(): JSX.Element {
         onNodesChange={handleNodesChange}
         onEdgesChange={handleEdgesChange}
         onConnect={handleConnect}
+        isValidConnection={isValidConnection}
         onNodeClick={handleNodeClick}
         onMoveEnd={handleMoveEnd}
         onInit={handleInit}

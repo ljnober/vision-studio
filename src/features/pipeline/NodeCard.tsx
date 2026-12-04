@@ -4,8 +4,8 @@
  * 职责：渲染单个工具块节点的「标题 / 运行状态 / 耗时 / 错误摘要 / 输入输出端口」。
  * - 标题：nodeTitle(node)（用户别名 > tools 字典/注册表标题 > 兜底，与面板层同一口径）；
  * - 状态徽标：idle/running/ok/error/cancelled → pipeline.state.*（语言切换即时刷新）；
- * - 端口：输入 'in'（普通节点唯一输入）；templateMatch 额外输入 'tmpl'（模板图）；
- *   输出固定 'out'（契约常量 OUTPUT_PORT_ID）；
+ * - 引脚（v1.4）：统一从 @shared/contracts/ports 读取——内建图像口（in/tmpl/out）、
+ *   常见输出口（数量/表格/矩形框/掩码/摘要）与用户自定义口，按数据类型着色并动态排布；
  * - 选中态：React Flow 通过 NodeProps.selected 传入，本组件据此高亮边框。
  * - 预览入口：点击卡片上的预览缩略图 → 派发 `vs:pipeline:preview` 自定义事件，
  *   由 PipelineWorkbench 监听并打开 PreviewDialog（跨层通信，不直接引用面板层组件）。
@@ -17,14 +17,21 @@
  * 红线：本组件不 import 任何 OpenCV / 引擎 / 执行器实现，
  * 只读取注册表元信息（@domain/tools 的 getTool）与 store 下发的运行态快照。
  */
-import { memo, useCallback } from 'react';
+import { Fragment, memo, useCallback } from 'react';
 import { Box, Chip, Tooltip, Typography } from '@mui/material';
 import { Handle, Position } from 'reactflow';
 import type { NodeProps } from 'reactflow';
 import { getTool } from '@domain/tools';
-import { OUTPUT_PORT_ID, TEMPLATE_MATCH_TMPL_PORT } from '@shared/constants';
+import {
+  PORT_TYPE_COLOR,
+  countFromRunState,
+  inputPortsFor,
+  outputPortsFor,
+  portLabel,
+} from '@shared/contracts/ports';
 import { formatDuration } from '@shared/utils/format';
 import { useTranslation, useToolText } from '@shared/i18n';
+import type { MessageKey } from '@shared/i18n';
 import type { NodeId, NodeRunState, NodeRunStatus, PipelineNode } from '@shared/types';
 import type { ToolMeta } from '@shared/contracts/executor';
 import { nodeTitle } from './nodeTitle';
@@ -33,15 +40,13 @@ import { nodeTitle } from './nodeTitle';
 const CARD_WIDTH = 208;
 
 /**
- * 端口相对卡片顶部的固定像素偏移：卡片高度会随错误摘要/预览缩略图变化，
+ * 引脚相对卡片顶部的固定像素偏移：卡片高度会随错误摘要/预览缩略图变化，
  * 用百分比定位会让 Handle 与标签一起漂移，与 React Flow 连线锚点脱节。
- * Handle 与标签共用同一常量，保证视觉位置与连线锚点始终一致。
+ * Handle 与标签共用同一组常量，保证视觉位置与连线锚点始终一致。
+ * 引脚行数随自定义引脚增加，卡片最小高度按行数动态扩张。
  */
-const PORT_MAIN_TOP = 76;
-const PORT_TMPL_TOP = 112;
-
-/** 普通节点输入端口 id（契约：普通节点入端口固定 'in'）。 */
-const INPUT_PORT_ID = 'in';
+const PORT_TOP_START = 76;
+const PORT_ROW_GAP = 22;
 
 /** 画布层派发预览请求的自定义事件名（与 PipelineWorkbench 监听保持一致）。 */
 export const PREVIEW_EVENT = 'vs:pipeline:preview';
@@ -107,10 +112,16 @@ function NodeCardComponent({ data, selected }: NodeProps<NodeCardData>): JSX.Ele
   const { node, runState } = data;
   const meta = readMeta(node);
   const status: NodeRunStatus = runState?.status ?? 'idle';
-  const isTemplate = node.kind === 'templateMatch';
   const previewUrl = runState?.previewUrl;
   const { t } = useTranslation();
   const toolText = useToolText();
+  // 引脚口径统一走契约目录：内建图像口 + 常见输出口 + 用户自定义口
+  const inputPins = inputPortsFor(node);
+  const outputPins = outputPortsFor(node);
+  const pinRows = Math.max(inputPins.length, outputPins.length);
+  const minHeight = Math.max(132, PORT_TOP_START + pinRows * PORT_ROW_GAP + 8);
+  const translatePort = (key: string): string => t(key as MessageKey);
+  const resultCount = countFromRunState(runState);
 
   // 标题口径：用户别名 > tools 字典/注册表标题 > 兜底「未知工具块」
   const registryTitle =
@@ -133,8 +144,8 @@ function NodeCardComponent({ data, selected }: NodeProps<NodeCardData>): JSX.Ele
     <Box
       sx={{
         width: CARD_WIDTH,
-        // 空闲卡片实测约 72px：给最深的模板端口 top=112 留 20px 余量，避免被 overflow:hidden 裁切
-        minHeight: 132,
+        // 按引脚行数扩张，避免自定义引脚的 Handle 被 overflow:hidden 裁切
+        minHeight,
         position: 'relative',
         bgcolor: 'var(--vs-node-bg)',
         border: 1,
@@ -223,32 +234,47 @@ function NodeCardComponent({ data, selected }: NodeProps<NodeCardData>): JSX.Ele
         </Box>
       )}
 
-      {/* 输入端口：普通节点 1 个；templateMatch 2 个（in / tmpl），固定像素锚点 */}
-      <Handle type="target" position={Position.Left} id={INPUT_PORT_ID} style={{ top: PORT_MAIN_TOP }} isConnectable />
-      <Box sx={{ ...portLabelSx, left: 6, top: PORT_MAIN_TOP, transform: 'translateY(-140%)' }}>
-        {t('pipeline.port.in')}
-      </Box>
+      {/* 输入引脚（v1.4：内建 + 自定义，按类型着色，固定像素锚点与标签对齐） */}
+      {inputPins.map((port, index) => {
+        const top = PORT_TOP_START + index * PORT_ROW_GAP;
+        return (
+          <Fragment key={port.id}>
+            <Handle
+              type="target"
+              position={Position.Left}
+              id={port.id}
+              style={{ top, background: PORT_TYPE_COLOR[port.dataType] }}
+              title={`${portLabel(port, translatePort)} · ${t(`pipeline.portType.${port.dataType}` as MessageKey)}`}
+              isConnectable
+            />
+            <Box sx={{ ...portLabelSx, left: 6, top, transform: 'translateY(-140%)' }}>
+              {portLabel(port, translatePort)}
+            </Box>
+          </Fragment>
+        );
+      })}
 
-      {isTemplate && (
-        <>
-          <Handle
-            type="target"
-            position={Position.Left}
-            id={TEMPLATE_MATCH_TMPL_PORT}
-            style={{ top: PORT_TMPL_TOP }}
-            isConnectable
-          />
-          <Box sx={{ ...portLabelSx, left: 6, top: PORT_TMPL_TOP, transform: 'translateY(-140%)' }}>
-            {t('pipeline.port.tmpl')}
-          </Box>
-        </>
-      )}
-
-      {/* 输出端口：固定 'out' */}
-      <Handle type="source" position={Position.Right} id={OUTPUT_PORT_ID} style={{ top: PORT_MAIN_TOP }} isConnectable />
-      <Box sx={{ ...portLabelSx, right: 6, top: PORT_MAIN_TOP, transform: 'translateY(-140%)' }}>
-        {t('pipeline.port.out')}
-      </Box>
+      {/* 输出引脚（v1.4：主图像口 + 常见输出口 + 自定义口；结构化口显示本轮结果数量） */}
+      {outputPins.map((port, index) => {
+        const top = PORT_TOP_START + index * PORT_ROW_GAP;
+        const showCount = port.dataType !== 'image' && resultCount !== null;
+        return (
+          <Fragment key={port.id}>
+            <Handle
+              type="source"
+              position={Position.Right}
+              id={port.id}
+              style={{ top, background: PORT_TYPE_COLOR[port.dataType] }}
+              title={`${portLabel(port, translatePort)} · ${t(`pipeline.portType.${port.dataType}` as MessageKey)}`}
+              isConnectable
+            />
+            <Box sx={{ ...portLabelSx, right: 6, top, transform: 'translateY(-140%)' }}>
+              {portLabel(port, translatePort)}
+              {showCount ? ` · ${t('pipeline.portValueCount', { count: resultCount })}` : ''}
+            </Box>
+          </Fragment>
+        );
+      })}
     </Box>
   );
 }

@@ -25,9 +25,11 @@ import { MESSAGES } from '@shared/constants/messages';
 import { newId } from '@shared/utils/id';
 import { useUiStore } from '@shared/stores/uiStore';
 import { topoSort, validateGraph } from '@engine/topoSort';
+import { inputPortsFor, outputPortsFor } from '@shared/contracts/ports';
 // 引入 domain/tools barrel 即完成 8 个工具块注册（该 barrel 顶层有注册副作用）。
 import { createDefaultParams, getTool } from '@domain/tools';
 import type {
+  CustomPort,
   EdgeId,
   ImageId,
   ModelId,
@@ -446,4 +448,34 @@ export function updatePipelineViewport(viewport: Viewport): void {
 /** 设置当前选中节点（契约未提供 setter 的 selectedNodeId 辅助入口）。 */
 export function selectPipelineNode(id: NodeId | null): void {
   usePipelineStore.setState({ selectedNodeId: id });
+}
+
+/**
+ * 更新节点自定义引脚（v1.4；契约未提供 setter，沿用模块级辅助函数先例）。
+ * - 删除引脚时同步清理引用该端口的边，避免图进入「端口不存在」的非法状态；
+ * - 与参数变更一致：自身及下游结果失效、代次递增（在途旧结果被丢弃）；
+ * - 落库仍走 persistGraph 唯一入口。
+ */
+export function updateNodeCustomPorts(nodeId: NodeId, ports: readonly CustomPort[]): void {
+  const before = usePipelineStore.getState();
+  const node = before.nodes.find((n) => n.id === nodeId);
+  if (node === undefined) {
+    return;
+  }
+  const nextNode: PipelineNode = { ...node, customPorts: [...ports] };
+  const validInputs = new Set(inputPortsFor(nextNode).map((p) => p.id));
+  const validOutputs = new Set(outputPortsFor(nextNode).map((p) => p.id));
+  const edges = before.edges.filter(
+    (edge) =>
+      !(edge.target === nodeId && !validInputs.has(edge.targetPort)) &&
+      !(edge.source === nodeId && !validOutputs.has(edge.sourcePort)),
+  );
+  bumpGenerations(before.edges, nodeId);
+  usePipelineStore.setState({
+    nodes: before.nodes.map((n) => (n.id === nodeId ? nextNode : n)),
+    edges,
+    states: invalidateStates(before.states, nodeId, before.edges),
+  });
+  const after = usePipelineStore.getState();
+  persistGraph(after.projectId, after.nodes, after.edges, after.viewport);
 }

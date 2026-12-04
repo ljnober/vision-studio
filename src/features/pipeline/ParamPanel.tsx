@@ -62,6 +62,7 @@ import type { ParamField } from '@shared/contracts/executor';
 import type { ModelMeta, NodeParams, ParamValue, PipelineNode } from '@shared/types';
 import { usePipelineStore } from './usePipelineStore';
 import { nodeTitle } from './nodeTitle';
+import PortsEditor from './PortsEditor';
 import { useProjectStore } from '../projects/useProjectStore';
 
 /** 数值输入的兜底值（params 缺字段或类型不符时）。 */
@@ -753,7 +754,10 @@ export default function ParamPanel(): JSX.Element {
           {MESSAGES.GRAPH_TOOL_NOT_REGISTERED}
         </Typography>
       ) : (
-        schema.map((field) => <Box key={field.key}>{renderField(field)}</Box>)
+        <>
+          {schema.map((field) => <Box key={field.key}>{renderField(field)}</Box>)}
+          <PortsEditor node={node} />
+        </>
       )}
     </Box>
   );

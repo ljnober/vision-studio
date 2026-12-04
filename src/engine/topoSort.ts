@@ -4,7 +4,7 @@
  * - validateGraph：静态校验，返回第一个 AppError 或 null。
  */
 import { errCycleDetected, errPortMismatch } from '@shared/errors';
-import { OUTPUT_PORT_ID } from '@shared/constants';
+import { findPort, portsCompatible } from '@shared/contracts/ports';
 import type { AppError, PipelineEdge, PipelineGraph, PipelineNode } from '@shared/types';
 
 /** 节点 id → 节点 的索引视图（校验用，O(1) 查找）。 */
@@ -30,20 +30,12 @@ function indexEdges(edges: readonly PipelineEdge[]): {
   return { bySource, byTarget };
 }
 
-/** 节点某方向的端口 id 全集（入边方向=输入端口，出边方向=[OUTPUT_PORT_ID]）。 */
-function portIds(node: PipelineNode, direction: 'in' | 'out'): Set<string> {
-  if (direction === 'out') {
-    return new Set([OUTPUT_PORT_ID]);
-  }
-  // P0 端口约定：普通节点 ['in']，templateMatch ['in','tmpl']（详见架构 2.2 / 契约注释）
-  const ports = node.kind === 'templateMatch' ? ['in', 'tmpl'] : ['in'];
-  return new Set(ports);
-}
-
 /**
  * 图静态校验（契约 validateGraph）。检查项：
- * ① 边引用的节点存在；② 源端口必须是输出端口；③ 目标端口必须是该节点合法输入端口；
- * ④ 同一输入端口不得有多条入边；⑤ 目标端口未被占用即可用（悬空输入允许——入度 0 自动接源，D4）。
+ * ① 边引用的节点存在；② 源端口必须是该节点合法输出端口（含常见输出引脚与自定义引脚）；
+ * ③ 目标端口必须是该节点合法输入端口；④ 两端引脚数据类型兼容（v1.4，'any' 通配）；
+ * ⑤ 同一输入端口不得有多条入边；悬空输入允许——入度 0 自动接源（D4）。
+ * 引脚口径统一取 @shared/contracts/ports 目录，避免与画布/引擎硬编码漂移。
  * 返回第一个错误（AppError）或 null。
  */
 export function validateGraph(graph: PipelineGraph): AppError | null {
@@ -60,15 +52,23 @@ export function validateGraph(graph: PipelineGraph): AppError | null {
     if (!dstNode) {
       return errPortMismatch(`连线 ${edge.id} 的目标节点不存在（${edge.target}）`);
     }
-    // ② 源端口必须是输出端口
-    if (edge.sourcePort !== OUTPUT_PORT_ID) {
-      return errPortMismatch(`连线 ${edge.id} 的源端口必须是 '${OUTPUT_PORT_ID}'（got '${edge.sourcePort}'）`);
+    // ② 源端口合法性（v1.4：主图像口 + 常见输出口 + 自定义输出口）
+    const sourcePort = findPort(srcNode, 'out', edge.sourcePort);
+    if (sourcePort === undefined) {
+      return errPortMismatch(`节点 ${srcNode.id}（${srcNode.kind}）不存在输出端口 '${edge.sourcePort}'`);
     }
     // ③ 目标端口合法性
-    if (!portIds(dstNode, 'in').has(edge.targetPort)) {
+    const targetPort = findPort(dstNode, 'in', edge.targetPort);
+    if (targetPort === undefined) {
       return errPortMismatch(`节点 ${dstNode.id}（${dstNode.kind}）不存在输入端口 '${edge.targetPort}'`);
     }
-    // ④ 多入边
+    // ④ 引脚数据类型兼容（image↔image、number↔number …，'any' 通配）
+    if (!portsCompatible(sourcePort, targetPort)) {
+      return errPortMismatch(
+        `引脚类型不匹配：${srcNode.id}.${sourcePort.id}(${sourcePort.dataType}) → ${dstNode.id}.${targetPort.id}(${targetPort.dataType})`,
+      );
+    }
+    // ⑤ 多入边
     const incoming = (byTarget.get(edge.target) ?? []).filter((e) => e.targetPort === edge.targetPort);
     if (incoming.length > 1) {
       return errPortMismatch(`节点 ${edge.target} 的端口 '${edge.targetPort}' 存在多条入边`);

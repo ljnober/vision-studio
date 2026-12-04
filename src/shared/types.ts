@@ -7,6 +7,10 @@
  * 【修改】ImageAssetMeta 新增必填 sourceId: ImageSourceId
  * 【不变】ErrorCode（17 枚举，源相关错误复用 INVALID_PARAMS / PROJECT_NOT_FOUND）
  *         其余全部类型逐字段不变。
+ * ── 契约版本 v1.4（引脚扩展）──────────────────────────────────────────────
+ * 【新增】PortDataType / CustomPort（引脚数据类型与用户自定义引脚）
+ * 【修改】PipelineNode 新增可选 customPorts（历史图缺省 = 无自定义引脚，无需迁移）
+ * 【不变】v1.3 及更早的全部类型逐字段不变；ErrorCode 仍为 17 枚举。
  * ─────────────────────────────────────────────────────────────────────────
  */
 
@@ -114,11 +118,29 @@ export type NodeKind =
   | 'onnxDetect'
   | 'onnxSegment';
 
-/** 节点端口。P0 所有端口 accept 均为 'image'；输出端口固定 id='out'。 */
+/**
+ * 引脚数据类型（v1.4）。决定引脚配色、连线兼容性校验与引擎取值口径。
+ * - 'image'：CvMat 图像引脚（原有唯一类型，保持 id='in'/'tmpl'/'out' 兼容）；
+ * - 'number' / 'text' / 'table' / 'rects' / 'mask'：常见结构化输出引脚；
+ * - 'any'：通配引脚，可与任意类型互连（供自定义引脚兜底）。
+ */
+export type PortDataType = 'image' | 'number' | 'text' | 'table' | 'rects' | 'mask' | 'any';
+
+/** 节点端口。P0 所有端口 accept 均为 'image'；输出端口固定 id='out'（v1.4 起类型见 PortDataType）。 */
 export interface NodePort {
   id: string;
   label: string;
   accept: 'image';
+}
+
+/** 用户自定义引脚（v1.4）：随 PipelineNode 一起持久化，id 在节点内唯一。 */
+export interface CustomPort {
+  /** 节点内唯一 id，同时作为 React Flow Handle id / 边的 sourcePort|targetPort */
+  id: string;
+  /** 用户可见名称（中文或英文输入，原样保存） */
+  label: string;
+  direction: 'in' | 'out';
+  dataType: PortDataType;
 }
 
 /** 节点参数值（UI 可编辑的标量集合）。 */
@@ -136,6 +158,8 @@ export interface PipelineNode {
   modelId?: ModelId;
   /** 用户自定义别名，缺省用 ToolMeta.title */
   title?: string;
+  /** 【v1.4 新增】用户自定义引脚；缺省/空数组表示无自定义引脚（旧图兼容） */
+  customPorts?: CustomPort[];
 }
 
 /** 有向边：source 的 sourcePort → target 的 targetPort。 */
